@@ -169,6 +169,20 @@ float cos_lut[BAM_SIZE];
 //   return (float)angle * (360.0 / 256.0); 
 // }
 
+// Bounds function
+float clamp(float in, float min, float max) {
+  float out = in < min ? min : in;
+  return out > max ? max : out;
+}
+
+// 3D -> Screen space functions
+float ConvertHorizontalFovToScreen(float x) {
+  return (x + ((VGA_WIDTH-1.0)/2.0));
+}
+
+float ConvertVerticalFovToScreen(float y) {
+  return ((-y) + ((VGA_HEIGHT-1.0)/2.0));
+}
 
 
 // Initialize Functions
@@ -195,16 +209,14 @@ void init_wall(wall_t *wall, float x0, float y0, float x1, float y1) {
 
 
 // Rendering Functions
-wall_t TransformWallAroundPlayer(player_t player, wall_t wall) {
-
-  wall_t TranslatedWall;
+void TransformWallAroundPlayer(player_t player, wall_t *wall) {
   
   // Move the wall around the player
-  float dx1 = wall.v1.x - player.x;
-  float dy1 = wall.v1.y - player.y;
+  float dx1 = wall->v1.x - player.x;
+  float dy1 = wall->v1.y - player.y;
 
-  float dx2 = wall.v2.x - player.x;
-  float dy2 = wall.v2.y - player.y;
+  float dx2 = wall->v2.x - player.x;
+  float dy2 = wall->v2.y - player.y;
 
   // Rotate the wall around the player
   // float cos = cos_lut[player.angle];
@@ -213,141 +225,81 @@ wall_t TransformWallAroundPlayer(player_t player, wall_t wall) {
   float sin = sinf(player.angle);
 
   // NOTE: The equasion with the + sign determines where 0 degrees is located, i.e. positive x or y axis
-  TranslatedWall.v1.x = dx1 * cos + dy1 * sin;
-  TranslatedWall.v1.y = dx1 * sin - dy1 * cos;
+  wall->v1.x = dx1 * cos + dy1 * sin;
+  wall->v1.y = dx1 * sin - dy1 * cos;
 
-  TranslatedWall.v2.x = dx2 * cos + dy2 * sin;
-  TranslatedWall.v2.y = dx2 * sin - dy2 * cos;
-
-  return TranslatedWall;  
-}
-
-float clamp(float in, float min, float max) {
-  float out = in < min ? min : in;
-  return out > max ? max : out;
-}
-
-float ConvertHorizontalFovToScreen(float x) {
-  return (x + ((VGA_WIDTH-1.0)/2.0));
-}
-
-float ConvertVerticalFovToScreen(float y) {
-  return ((-y) + ((VGA_HEIGHT-1.0)/2.0));
+  wall->v2.x = dx2 * cos + dy2 * sin;
+  wall->v2.y = dx2 * sin - dy2 * cos;
 }
 
 
-/* Linearly interpolate y at x, given two known points (x0, y0) and (x1, y1). */
-short lerp(short x0, short y0, short x1, short y1, short x)
-{
-    if (x1 == x0)
-        return y0;  /* avoid division by zero for a vertical line */
+// Convert 2D coordinates to player's projection view
+bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight, 
+  float *x0, float *x1, float *yf0, float *yf1, float *yc0, float *yc1) {
 
-    return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
-}
+    // Clipping:
+    // If the depth (x in this case since 0 degrees points RIGHT across the x axis) becomes negative, the projection equation 
+    // displays invalid walls (i.e. walls behind you, etc). For floating point, NEAR is used instead to avoid dividing by 
+    // small values as well. 
 
-void Render(wall_t wall, float FloorHeight, float CeilHeight) {
+    // Bounds:
+    //   x = (-inf, inf) -> (0, inf) or (NEAR, inf) for floats
+    //   y = (-inf, inf) -> (-inf, inf)
 
-
-  /*
-    STEPS:
-      Sectors
-        Find current player's sector
-            Keep track, only check for changes
-        Organize sectors from farthest to closest
-            Sectors in the player's current sector go last, so outside, current, inside
-        Loop through the sectors from closest to farthest
-
-      Walls
-          From that loop, start rendering the walls
-              Apply world translation to center around the player
-              Apply clipping against the view frustum
-              Use projection to convert 2D -> 3D
-              Convert a 3D projection -> screen space
-              Use linear interpolation to draw each column of the wall
-  */
-
-  /*
-    List of fncs
-      FindCurrentSector()
-      SortSectorsByDistance() (closest -> farthest)
-      - loop by sectors -
-        SortWallsByDistance() (closest -> farthest)
-        - loop by walls -
-          TransformWallAroundPlayer()
-          FrustumClip()
-          ProjectTo3DSpace()
-          ConvertToScreenSpace()
-          DrawWallColumns()
-  */
-
-  // for(int i=0; i<numWalls; i++) {  }
-    // wall_t CurrentWall = wall[i]
-    // wall_t CurrentWall = wall;
-    
-    // The following is in 2D coordinates: x,y
-
-    // Translate the wall around the player. Includes shifting and rotation
-    wall = TransformWallAroundPlayer(player, wall);
-
-    // Clipping: 
     const float NEAR = 0.1f;
-    // If the wall is behind the player, ignore it completely
-    if(wall.v1.x < NEAR && wall.v2.x < NEAR) {return;} 
-    // If half the wall is behind the player, clip to the respective edge
-    // i.e. cut the wall "short" by clipping anything past the player's frustum to that point
-    // If the point is over the line y = x (positive of view frustum)
-    // if (wall.v1.x < 0 || wall.v2.x < 0) {
-    //   return;
-    // }
 
-    // One endpoint behind the near plane: slide it along the wall to x = NEAR
+    // If the wall is behind the player, ignore it completely
+    if(wall.v1.x < NEAR && wall.v2.x < NEAR) return 1;
+    // For walls with one point behind the y axis and the other in front, find the intersection point and clamp the point
+    // to 0/NEAR (depending on float/int). This retains the proper "distance" for projections but avoids dividing by 
+    // negative/small values. Done via calculating the equation for the line between the two points, then using that to 
+    // find the new y value where x=0/NEAR for the invalid point
     if (wall.v1.x < NEAR) {
         float t = (NEAR - wall.v1.x) / (wall.v2.x - wall.v1.x);
         wall.v1.y += t * (wall.v2.y - wall.v1.y);
-        wall.v1.x  = NEAR;
+        wall.v1.x = NEAR;
     } else if (wall.v2.x < NEAR) {
         float t = (NEAR - wall.v2.x) / (wall.v1.x - wall.v2.x);
         wall.v2.y += t * (wall.v1.y - wall.v2.y);
-        wall.v2.x  = NEAR;
+        wall.v2.x = NEAR;
     }
 
-    // Convert 2D coordinates to player's projection view
-    //    i.e. following converts 2D coordinates to 3D coordinates
-    //      x -> z
-    //      y -> x
-    //        -> y (introduced as floor / ceiling)
-    //    via the projection equasion: (farther things become smaller)
-    //       x' = x / z
-    //       y' = y / z
-    //
-    //    Note that d represents the distance from the player to the "view plane", or screen.
-    //    See https://sunshine2k.de/articles/algorithm/camperspscreentransform/simplisticcameraperspectivescreentransform.html
-    //    d is calculated assuming a 90 degree FOV (field of view), which simplifies d to 1. 
-    //    The calculation then reduces to jsut being half the screen width
-
-    // ProjectTo3DSpace();
-
-    // Convert new 3D coordinates to 2D screen coordinates
+    // Projection: 
+    // Convert 3D coordinates to 2D screen space coordinates on the VGA
+    // See https://sunshine2k.de/articles/algorithm/camperspscreentransform/simplisticcameraperspectivescreentransform.html
     // Screen goes from 0 -> 640 in x and 0 -> 480 in y
 
     const float d = VGA_WIDTH/2; 
+    // Note that d represents the distance from the player to the "view plane", or screen.
+    // d is calculated assuming a 90 degree FOV (field of view), which simplifies d to 1. 
+    // The calculation then reduces to just being half the screen width
 
-    float x0 = wall.v1.y * d / wall.v1.x;
-    float x1 = wall.v2.y * d / wall.v2.x;
+    // Note:
+    // This is where the 3D projection occurs, and the coordinates represent different values during these calculations 
+    //    i.e. the following converts 2D coordinates to 3D coordinates
+    //      x -> z
+    //      y -> x
+    //        -> y (introduced as floor / ceiling)
+    //    via the projection equasion:
+    //       x' = x / z
+    //       y' = y / z
+    //
+    //  x now means left right, y means up down, and z is distance from the camera
+    //  0/1 indicates point 0/1 of the wall
+    //  c/f means ceiling/floor
+    *x0 = wall.v1.y * d / wall.v1.x;
+    *x1 = wall.v2.y * d / wall.v2.x;
 
-    float yf0 = FloorHeight * d / wall.v1.x;
-    float yf1 = FloorHeight * d / wall.v2.x;
+    *yf0 = FloorHeight * d / wall.v1.x;
+    *yf1 = FloorHeight * d / wall.v2.x;
 
-    float yc0 = CeilHeight * d / wall.v1.x;
-    float yc1 = CeilHeight * d / wall.v2.x;
+    *yc0 = CeilHeight * d / wall.v1.x;
+    *yc1 = CeilHeight * d / wall.v2.x;
 
-    float Screen_x0 =  ConvertHorizontalFovToScreen  (x0);
-    float Screen_x1 =  ConvertHorizontalFovToScreen  (x1);
-    float Screen_yf0 = ConvertVerticalFovToScreen    (yf0);
-    float Screen_yf1 = ConvertVerticalFovToScreen    (yf1);
-    float Screen_yc0 = ConvertVerticalFovToScreen    (yc0);
-    float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
-  
+    return 0;
+}
+
+void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1) {
     // Back-facing
     if(Screen_x1 <= Screen_x0) return;
     // Entirely off one side of the screen
@@ -384,6 +336,65 @@ void Render(wall_t wall, float FloorHeight, float CeilHeight) {
     // drawLine((short)Screen_x0, (short)Screen_yc0, (short)Screen_x1, (short)Screen_yc1, WHITE);
     // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x0, (short)Screen_yc0, WHITE);
     // drawLine((short)Screen_x1, (short)Screen_yf1, (short)Screen_x1, (short)Screen_yc1, WHITE);
+
+}
+
+/*
+STEPS:
+  Sectors
+    Find current player's sector
+        Keep track, only check for changes
+    Organize sectors from farthest to closest
+        Sectors in the player's current sector go last, so outside, current, inside
+    Loop through the sectors from closest to farthest
+
+  Walls
+      From that loop, start rendering the walls
+          Apply world translation to center around the player
+          Apply clipping against the view frustum
+          Use projection to convert 2D -> 3D
+          Convert a 3D projection -> screen space
+          Use linear interpolation to draw each column of the wall
+
+  List of fncs
+    FindCurrentSector()
+    SortSectorsByDistance() (closest -> farthest)
+    - loop by sectors -
+      SortWallsByDistance() (closest -> farthest)
+      - loop by walls -
+        TransformWallAroundPlayer() -done
+        ProjectTo3DSpace()          -done
+        ConvertToScreenSpace()      -done
+        DrawWallColumns()           -done
+*/
+void Render(sector_t sector) {
+
+  float FloorHeight = sector.floor - player.height;
+  float CeilHeight =  sector.celing - player.height;
+
+  for (int i=0; i<sector.NumWalls; i++) {
+    wall_t CurrentWall = sector.wall[i];
+
+    // Translate the 2D wall coordinates around the player. Includes shifting and rotation
+    TransformWallAroundPlayer(player, &CurrentWall);
+
+    // Convert 2D coordinates to player's projection view (3D space)
+    float x0; float x1; float yf0; float yf1; float yc0; float yc1;
+    bool skip = ProjectTo3DSpace(CurrentWall, FloorHeight, CeilHeight, &x0, &x1, &yf0, &yf1, &yc0, &yc1);
+    if(skip) return;
+
+    // Convert 3D coordinates to screen space coordinates x,y
+    float Screen_x0 =  ConvertHorizontalFovToScreen  (x0);
+    float Screen_x1 =  ConvertHorizontalFovToScreen  (x1);
+    float Screen_yf0 = ConvertVerticalFovToScreen    (yf0);
+    float Screen_yf1 = ConvertVerticalFovToScreen    (yf1);
+    float Screen_yc0 = ConvertVerticalFovToScreen    (yc0);
+    float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
+  
+    // Draw the wall on the screen
+    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1);
+  }
+
 }
 
 // Minimap Functions
@@ -451,19 +462,18 @@ int ClipLine(int *x0, int *y0, int *x1, int *y1) {
 
 void MiniMap(wall_t wall[], int numWalls) {
 
-  int sx[2], sy[2];
-  wall_t TranslatedWall;
-
   // Draw walls
   for (int i = 0; i < numWalls; i++) {
+    int sx[2], sy[2];
+    wall_t CurrentWall = wall[i];
 
-    TranslatedWall = TransformWallAroundPlayer(player, wall[i]);
+    TransformWallAroundPlayer(player, &CurrentWall);
 
-    sx[0] = MAP_CENTER_X + TranslatedWall.v1.x * MAP_SCALE;
-    sy[0] = MAP_CENTER_Y - TranslatedWall.v1.y * MAP_SCALE;
+    sx[0] = MAP_CENTER_X + CurrentWall.v1.x * MAP_SCALE;
+    sy[0] = MAP_CENTER_Y + CurrentWall.v1.y * MAP_SCALE;
 
-    sx[1] = MAP_CENTER_X + TranslatedWall.v2.x * MAP_SCALE;
-    sy[1] = MAP_CENTER_Y - TranslatedWall.v2.y * MAP_SCALE;
+    sx[1] = MAP_CENTER_X + CurrentWall.v2.x * MAP_SCALE;
+    sy[1] = MAP_CENTER_Y + CurrentWall.v2.y * MAP_SCALE;
 
     // Clip wall to MiniMap boundary
     if (ClipLine(&sx[0], &sy[0], &sx[1], &sy[1])) {
@@ -482,6 +492,7 @@ void MiniMap(wall_t wall[], int numWalls) {
 
 // Protothreads //
 
+sector_t sector;
 wall_t wall[4];
 // Rendering on core 0
 static PT_THREAD (protothread_render(struct pt *pt))
@@ -490,8 +501,7 @@ static PT_THREAD (protothread_render(struct pt *pt))
     PT_BEGIN(pt);
 
     // Render setup
-    wall_t wall[4];
-    // See: https://coordinategrid.com/
+    // Use temporarily: https://coordinategrid.com/
     // init_wall(&wall[0], 4, 2, 8, 2); // Initialize wall with coordinates
     // init_wall(&wall[1], 8, 2, 8, -2); // Initialize wall with coordinates
     // init_wall(&wall[2], 8, -2, 4, -2); // Initialize wall with coordinates
@@ -504,7 +514,6 @@ static PT_THREAD (protothread_render(struct pt *pt))
 
     // init_wall(&wall[0], 10, 0, 10, 1); // Initialize wall with coordinates
 
-    sector_t sector;
     sector.NumWalls = 1;
     sector.floor = 0;
     sector.celing = 1;
@@ -522,13 +531,7 @@ static PT_THREAD (protothread_render(struct pt *pt))
       // Tell core 1 to draw as well
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
-      for (int i=0; i<sector.NumWalls; i++) {
-        float floor =   sector.floor - player.height;
-        float ceiling = sector.celing - player.height;
-        Render(wall[i], floor, ceiling); // Render the wall with floor and ceiling heights
-
-        // Keep track of vertical lines drawn and don't redraw over them
-      }
+      Render(sector);
 
       static char AngleStr[32];
       // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
@@ -558,8 +561,8 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
     static enum DebouncerState DebounceState = NotPressed;
     static int PotentialKeypress = -1;
 
-    static const float TWO_PI    = 2.0f*M_PI;
-    static const float FIVE_DEGREES = 0.0872665f;      // 5 degrees
+    static const float TWO_PI       = 2.0f*M_PI;
+    static const float FIVE_DEGREES = 0.0872665f;
 
     while(1) {
 
