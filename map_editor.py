@@ -433,6 +433,10 @@ class MapEditor:
     # Export Map to C Header
     # ======================================
 
+        # ======================================
+    # Export Map to C Header
+    # ======================================
+
     def export_map(self, event=None):
 
         filename = "map.h"
@@ -464,74 +468,69 @@ class MapEditor:
             if not walls:
                 continue
 
-            # Maximum 8 walls per sector
+            # Each sector supports a maximum of 8 walls
             if len(walls) > 8:
 
-                print("Error: Sector contains more than 8 walls")
+                print("Error: Sector has more than 8 walls")
                 return
 
             sectors.append(walls)
 
-        # Write header file
+        if not sectors:
+            print("Error: No sectors to export")
+            return
+
+        # Create C header file
         with open(filename, "w") as file:
 
             file.write("#ifndef MAP_H\n")
             file.write("#define MAP_H\n\n")
 
-            file.write("#include <stdbool.h>\n\n")
-
+            # Number of sectors
             file.write(
                 f"#define NUM_SECTORS {len(sectors)}\n\n"
             )
 
-            # Sector array
+            # Declare sector array
             file.write(
-                "static sector_t sectors[NUM_SECTORS ? NUM_SECTORS : 1] = {\n"
+                f"sector_t sector[{len(sectors)}];\n\n"
             )
+
+            # Initialization function
+            file.write("void init_all_sectors(void)\n")
+            file.write("{\n")
 
             for i, walls in enumerate(sectors):
 
                 file.write(f"    // Sector {i}\n")
 
-                file.write("    {\n")
-                file.write("        .wall = {\n")
+                file.write(f"    sector[{i}].floor = 0;\n")
 
-                # Export walls
-                for x0, y0, x1, y1 in walls:
-
-                    file.write(
-                        f"            "
-                        f"{{{{{x0}, {y0}}}, "
-                        f"{{{x1}, {y1}}}, false}},\n"
-                    )
-
-                file.write("        },\n")
+                file.write(f"    sector[{i}].ceiling = 1;\n")
 
                 file.write(
-                    f"        .NumWalls = {len(walls)},\n"
+                    f"    sector[{i}].NumWalls = {len(walls)};\n"
                 )
 
-                file.write("        .floor = 0,\n")
-                file.write("        .ceiling = 1\n")
+                # Initialize all 8 wall slots
+                for j in range(8):
 
-                file.write("    },\n")
+                    if j < len(walls):
 
-            if not sectors:
-                file.write("    {0},\n")
+                        x0, y0, x1, y1 = walls[j]
 
-            file.write("};\n\n")
+                    else:
 
-            # Player
-            x, y = self.player_position
+                        x0, y0, x1, y1 = 0, 0, 0, 0
 
-            file.write("static player_t map_player = {\n")
+                    file.write(
+                        f"    sector[{i}].wall[{j}] = "
+                        f"init_wall({x0}, {y0}, {x1}, {y1});\n"
+                    )
 
-            file.write(f"    .x = {x},\n")
-            file.write(f"    .y = {y},\n")
-            file.write("    .height = 0.5,\n")
-            file.write(f"    .angle = {self.player_angle}\n")
+                file.write("\n")
 
-            file.write("};\n\n")
+            file.write("}\n\n")
 
             file.write("#endif\n")
 
