@@ -90,13 +90,10 @@ typedef signed int fix15 ;
 
 // Typedefs
 typedef struct {float x; float y;} vector2d_t;
-typedef struct {vector2d_t v1; vector2d_t v2; bool isPortal;} wall_t;
-typedef struct {wall_t wall[8]; int NumWalls; float floor; float celing; } sector_t;
+typedef struct {vector2d_t v1; vector2d_t v2;} wall_t; // bool isPortal;
+typedef struct {float floor; float ceiling; int NumWalls; wall_t wall[6];} sector_t;
 // typedef struct {float x; float y; float height; uint8_t angle;} player_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
-
-
-// typedef struct {int NumWalls; int floor; int ceil; wall_t wall;} sector_t;
 
 
 // Global Variables //
@@ -221,20 +218,16 @@ void init_player(player_t *player) {
   player->height = 1;
 }
 
-void init_wall(wall_t *wall, float x0, float y0, float x1, float y1) {
-  wall->v1.x = x0;
-  wall->v1.y = y0;
-  wall->v2.x = x1;
-  wall->v2.y = y1;
+wall_t init_wall(float x0, float y0, float x1, float y1) {
+  wall_t wall;
+  wall.v1.x = x0;
+  wall.v1.y = y0;
+  wall.v2.x = x1;
+  wall.v2.y = y1;
+  return wall;
 }
 
-// void init_sector(sector_t sector, wall_t &wall, int NumWalls, int floor, int ceiling) {
-//   wall->v1.x = x0;
-//   wall->v1.y = y0;
-//   wall->v2.x = x1;
-//   wall->v2.y = y1;
-// }
-
+#include "sectors.h"
 
 // Rendering Functions
 void TransformWallAroundPlayer(player_t player, wall_t *wall) {
@@ -395,7 +388,7 @@ STEPS:
 void Render(sector_t sector) {
 
   float FloorHeight = sector.floor - player.height;
-  float CeilHeight =  sector.celing - player.height;
+  float CeilHeight =  sector.ceiling - player.height;
 
   for (int i=0; i<sector.NumWalls; i++) {
     wall_t CurrentWall = sector.wall[i];
@@ -518,8 +511,6 @@ void MiniMap(wall_t wall[], int numWalls) {
 
 // Protothreads //
 
-sector_t sector;
-wall_t wall[4];
 // Rendering on core 0
 static PT_THREAD (protothread_render(struct pt *pt))
 {
@@ -528,26 +519,14 @@ static PT_THREAD (protothread_render(struct pt *pt))
 
     // Render setup
     // Use temporarily: https://coordinategrid.com/
-    // init_wall(&wall[0], 4, 2, 8, 2); // Initialize wall with coordinates
-    // init_wall(&wall[1], 8, 2, 8, -2); // Initialize wall with coordinates
-    // init_wall(&wall[2], 8, -2, 4, -2); // Initialize wall with coordinates
-    // init_wall(&wall[3], 4, -2, 4, 2); // Initialize wall with coordinates
 
-    init_wall(&wall[0], 6, 4, 6, -4); // Initialize wall with coordinates
-    init_wall(&wall[1], -1, 5, -1, 10); // Initialize wall with coordinates
-    init_wall(&wall[2], -1, 10, 1, 10); // Initialize wall with coordinates
-    init_wall(&wall[3], 1, 10, 1, 5); // Initialize wall with coordinates
-
-    // init_wall(&wall[0], 10, 0, 10, 1); // Initialize wall with coordinates
-
-    sector.NumWalls = 1;
-    sector.floor = 0;
-    sector.celing = 1;
-    sector.wall[0] = wall[0];
-    sector.wall[1] = wall[1];
-    sector.wall[2] = wall[2];
-    sector.wall[3] = wall[3];
-
+    // sector.floor = 0;
+    // sector.ceiling = 1;
+    // sector.NumWalls = 1;
+    // sector.wall[0] = init_wall(6, 4, 6, -4); // Initialize wall with coordinates;
+    // sector.wall[1] = init_wall(-1, 5, -1, 10); // Initialize wall with coordinates;
+    // sector.wall[2] = init_wall(-1, 10, 1, 10); // Initialize wall with coordinates;
+    // sector.wall[3] = init_wall(1, 10, 1, 5); // Initialize wall with coordinates;
 
     while(1) {
       // Wait for the signal that the buffer's changed
@@ -557,7 +536,7 @@ static PT_THREAD (protothread_render(struct pt *pt))
       // Tell core 1 to draw as well
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
-      Render(sector);
+      Render(sector[0]);
 
      // NEVER exit while
     } // END WHILE(1)
@@ -804,7 +783,7 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
     while (1) {
         PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
 
-        MiniMap(wall, 1);
+        MiniMap(sector[0].wall, sector[0].NumWalls);
 
         static char AngleStr[32];
         // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
@@ -866,6 +845,7 @@ int main(){
   // init_lookup_tables();
 
   init_player(&player);
+  init_all_sectors();
 
   sem_init(&draw_semaphore, 0, 1) ;
 

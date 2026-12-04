@@ -512,7 +512,7 @@ class MapEditor:
                 )
 
                 file.write("        .floor = 0,\n")
-                file.write("        .celing = 1\n")
+                file.write("        .ceiling = 1\n")
 
                 file.write("    },\n")
 
