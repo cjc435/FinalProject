@@ -91,7 +91,7 @@ typedef signed int fix15 ;
 // Typedefs
 typedef struct {float x; float y;} vector2d_t;
 typedef struct {vector2d_t v1; vector2d_t v2; bool isPortal;} wall_t;
-typedef struct {wall_t wall[8]; int NumWalls; float floor; float celing; } sector_t;
+typedef struct {wall_t wall[8]; int NumWalls; float floor; float ceiling; } sector_t;
 // typedef struct {float x; float y; float height; uint8_t angle;} player_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
 
@@ -506,7 +506,7 @@ static PT_THREAD (protothread_render(struct pt *pt))
     // init_wall(&wall[1], 8, 2, 8, -2); // Initialize wall with coordinates
     // init_wall(&wall[2], 8, -2, 4, -2); // Initialize wall with coordinates
     // init_wall(&wall[3], 4, -2, 4, 2); // Initialize wall with coordinates
-
+    /*
     init_wall(&wall[0], 6, 4, 6, -4); // Initialize wall with coordinates
     init_wall(&wall[1], -1, 5, -1, 10); // Initialize wall with coordinates
     init_wall(&wall[2], -1, 10, 1, 10); // Initialize wall with coordinates
@@ -521,7 +521,7 @@ static PT_THREAD (protothread_render(struct pt *pt))
     sector[0].wall[1] = wall[1];
     sector[0].wall[2] = wall[2];
     sector[0].wall[3] = wall[3];
-
+    */
 
     while(1) {
       // Wait for the signal that the buffer's changed
@@ -786,7 +786,9 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
     while (1) {
         PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
 
-        MiniMap(global_walls, NUM_GLOBAL_WALLS);
+        for (int i = 0; i < NUM_SECTORS; i++) {
+            MiniMap(sectors[i].wall, sectors[i].NumWalls);
+        }
     }
 
     PT_END(pt);
