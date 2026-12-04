@@ -1,11 +1,15 @@
 <map>
     <walls>
-        <wall x0="14" y0="5" x1="21" y1="8" />
-        <wall x0="21" y0="8" x1="23" y1="10" />
-        <wall x0="23" y0="10" x1="22" y1="13" />
-        <wall x0="28" y0="12" x1="28" y1="16" />
-        <wall x0="28" y0="16" x1="11" y1="13" />
-        <wall x0="11" y0="13" x1="6" y1="6" />
+        <wall x0="21" y0="3" x1="27" y1="4" />
+        <wall x0="27" y0="4" x1="26" y1="8" />
     </walls>
-    <player x="18" y="11" angle="0" />
+    <sectors>
+        <sector id="1" parent="-1" floor="0.0" ceiling="10.0">
+            <wall x0="15" y0="5" x1="18" y1="7" />
+            <wall x0="18" y0="7" x1="16" y1="9" />
+            <wall x0="16" y0="9" x1="12" y1="12" />
+            <wall x0="12" y0="12" x1="15" y1="5" />
+        </sector>
+    </sectors>
+    <player x="15" y="15" angle="0" />
 </map>
