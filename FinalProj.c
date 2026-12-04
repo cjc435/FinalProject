@@ -41,6 +41,41 @@
 // Include protothreads
 #include "pt_cornell_rp2040_v1_4.h"
 
+// Screen width/height
+#define VGA_WIDTH 640
+#define VGA_HEIGHT 480
+
+// Binary Angular Measurement (BAM)
+#define BAM_SIZE 256
+#define DEG_SIZE 360
+#define PI 3.14159265358979323846f
+
+// LED
+#define LED_PIN 25
+
+// Keypad pin configurations
+#define BASE_KEYPAD_PIN 9
+#define KEYROWS         4
+#define NUMKEYS         12
+
+// Mini map
+#define MAP_X 10
+#define MAP_Y 10
+#define MAP_WIDTH  150
+#define MAP_HEIGHT 100
+
+#define MAP_CENTER_X (MAP_X + MAP_WIDTH/2)
+#define MAP_CENTER_Y (MAP_Y + MAP_HEIGHT/2)
+
+#define MAP_SCALE 10
+
+// Minimap Line Clip
+#define LEFT   1
+#define RIGHT  2
+#define BOTTOM 4
+#define TOP    8
+
+
 // === the fixed point macros ========================================
 typedef signed int fix15 ;
 #define multfix15(a,b) ((fix15)((((signed long long)(a))*((signed long long)(b)))>>15))
@@ -53,23 +88,15 @@ typedef signed int fix15 ;
 #define divfix(a,b) (fix15)(div_s64s64( (((signed long long)(a)) << 15), ((signed long long)(b))))
 
 
+// Typedefs
 typedef struct {float x; float y;} vector2d_t;
 typedef struct {vector2d_t v1; vector2d_t v2; bool isPortal;} wall_t;
 typedef struct {wall_t wall[8]; int NumWalls; float floor; float celing; } sector_t;
-typedef struct {float x; float y; float height; uint8_t angle;} player_t;
-player_t player;
+// typedef struct {float x; float y; float height; uint8_t angle;} player_t;
+typedef struct {float x; float y; float height; float angle;} player_t;
 
 
 // typedef struct {int NumWalls; int floor; int ceil; wall_t wall;} sector_t;
-
-
-// LED
-#define LED_PIN 25
-
-// Keypad pin configurations
-#define BASE_KEYPAD_PIN 9
-#define KEYROWS         4
-#define NUMKEYS         12
 
 
 // Global Variables //
@@ -92,56 +119,71 @@ enum DebouncerState {
 
 // VGA
 char color = WHITE ;
+semaphore_t draw_semaphore ;
 
-// Screen width/height
-#define VGA_WIDTH 640
-#define VGA_HEIGHT 480
+// Rendering
+player_t player;
 
-// Binary Angular Measurement (BAM)
-#define BAM_SIZE 256
-#define DEG_SIZE 360
-#define PI 3.14159265358979323846f
 
+
+// BAM
 uint8_t degree_to_bam[DEG_SIZE];
 
 float sin_lut[BAM_SIZE];
 float cos_lut[BAM_SIZE];
 
-void init_lookup_tables(void) {
-
-    // Float degrees -> uint8_t BAM
-    for (int i = 0; i < DEG_SIZE; i++) {
-        degree_to_bam[i] = (uint8_t)(i * 256.0f / 360.0f);
-    }
-
-    // BAM -> float sine/cosine
-    for (int i = 0; i < BAM_SIZE; i++) {
-
-        float radians = i * 2.0f * PI / BAM_SIZE;
-
-        sin_lut[i] = sinf(radians);
-        cos_lut[i] = cosf(radians);
-    }
-}
-uint8_t angle_to_bam(float angle) {
-    // Normalize angle to [0, 360)
-    while (angle < 0.0f)
-        angle += 360.0f;
-
-    while (angle >= 360.0f)
-        angle -= 360.0f;
-
-    int index = (int)angle;
-
-    return degree_to_bam[index];
-}
-
-float bam_to_angle(uint8_t angle) {
-  return (float)angle * (360.0 / 256.0); 
-}
-
 
 // Functions // 
+
+// BAM
+// void init_lookup_tables(void) {
+
+//     // Float degrees -> uint8_t BAM
+//     for (int i = 0; i < DEG_SIZE; i++) {
+//         degree_to_bam[i] = (uint8_t)(i * 256.0f / 360.0f);
+//     }
+
+//     // BAM -> float sine/cosine
+//     for (int i = 0; i < BAM_SIZE; i++) {
+
+//         float radians = i * 2.0f * PI / BAM_SIZE;
+
+//         sin_lut[i] = sinf(radians);
+//         cos_lut[i] = cosf(radians);
+//     }
+// }
+// uint8_t angle_to_bam(float angle) {
+//     // Normalize angle to [0, 360)
+//     while (angle < 0.0f)
+//         angle += 360.0f;
+
+//     while (angle >= 360.0f)
+//         angle -= 360.0f;
+
+//     int index = (int)angle;
+
+//     return degree_to_bam[index];
+// }
+
+// float bam_to_angle(uint8_t angle) {
+//   return (float)angle * (360.0 / 256.0); 
+// }
+
+// Bounds function
+float clamp(float in, float min, float max) {
+  float out = in < min ? min : in;
+  return out > max ? max : out;
+}
+
+// 3D -> Screen space functions
+float ConvertHorizontalFovToScreen(float x) {
+  return (x + ((VGA_WIDTH-1.0)/2.0));
+}
+
+float ConvertVerticalFovToScreen(float y) {
+  return ((-y) + ((VGA_HEIGHT-1.0)/2.0));
+}
+
 
 // Initialize Functions
 void init_player(player_t *player) {
@@ -166,94 +208,290 @@ void init_wall(wall_t *wall, float x0, float y0, float x1, float y1) {
 // }
 
 
-
-wall_t WorldTranslation(player_t player, wall_t wall) {
-
-  wall_t TranslatedWall;
+// Rendering Functions
+void TransformWallAroundPlayer(player_t player, wall_t *wall) {
   
   // Move the wall around the player
-  TranslatedWall.v1.x = wall.v1.x - player.x;
-  TranslatedWall.v1.y = wall.v1.y - player.y;
+  float dx1 = wall->v1.x - player.x;
+  float dy1 = wall->v1.y - player.y;
 
-  TranslatedWall.v2.x = wall.v2.x - player.x;
-  TranslatedWall.v2.y = wall.v2.y - player.y;
+  float dx2 = wall->v2.x - player.x;
+  float dy2 = wall->v2.y - player.y;
 
   // Rotate the wall around the player
-  TranslatedWall.v1.x = TranslatedWall.v1.x * cos_lut[player.angle] - TranslatedWall.v1.y * sin_lut[player.angle];
-  TranslatedWall.v1.y = TranslatedWall.v1.x * sin_lut[player.angle] + TranslatedWall.v1.y * cos_lut[player.angle];
+  // float cos = cos_lut[player.angle];
+  // float sin = sin_lut[player.angle];
+  float cos = cosf(player.angle);
+  float sin = sinf(player.angle);
 
-  TranslatedWall.v2.x = TranslatedWall.v2.x * cos_lut[player.angle] - TranslatedWall.v2.y * sin_lut[player.angle];
-  TranslatedWall.v2.y = TranslatedWall.v2.x * sin_lut[player.angle] + TranslatedWall.v2.y * cos_lut[player.angle];
+  // NOTE: The equasion with the + sign determines where 0 degrees is located, i.e. positive x or y axis
+  wall->v1.x = dx1 * cos + dy1 * sin;
+  wall->v1.y = dx1 * sin - dy1 * cos;
 
-  return TranslatedWall;  
-}
-
-int ConvertHorizontalFovToScreen(int x) {
-  int screen_point = (int)(x + (((float)VGA_WIDTH-1.0)/2.0));
-  return screen_point;
-}
-
-int ConvertVerticalFovToScreen(int y) {
-  int screen_point = (int)(-y + (((float)VGA_HEIGHT-1.0)/2.0));
-  return screen_point;
+  wall->v2.x = dx2 * cos + dy2 * sin;
+  wall->v2.y = dx2 * sin - dy2 * cos;
 }
 
 
-void Render(wall_t wall, float FloorHeight, float CeilHeight) {
-  int x[2];
-  int yFloor[2];
-  int yCeil[2];
+// Convert 2D coordinates to player's projection view
+bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight, 
+  float *x0, float *x1, float *yf0, float *yf1, float *yc0, float *yc1) {
 
-  const float d = VGA_WIDTH/2; // See https://sunshine2k.de/articles/algorithm/camperspscreentransform/simplisticcameraperspectivescreentransform.html
+    // Clipping:
+    // If the depth (x in this case since 0 degrees points RIGHT across the x axis) becomes negative, the projection equation 
+    // displays invalid walls (i.e. walls behind you, etc). For floating point, NEAR is used instead to avoid dividing by 
+    // small values as well. 
 
-  // Translate the wall around the player. Returns wall transformations
-  wall = WorldTranslation(player, wall);
+    // Bounds:
+    //   x = (-inf, inf) -> (0, inf) or (NEAR, inf) for floats
+    //   y = (-inf, inf) -> (-inf, inf)
 
-  // If the wall is behind the player, ignore completely
-  if(wall.v1.y < 0 && wall.v2.y < 0) {
-    return;
-  // If half the wall is behind the player, clip to the respective edge
-  } else if (wall.v1.y < 0) {
+    const float NEAR = 0.1f;
 
-  } else if (wall.v2.y < 0) {
+    // If the wall is behind the player, ignore it completely
+    if(wall.v1.x < NEAR && wall.v2.x < NEAR) return 1;
+    // For walls with one point behind the y axis and the other in front, find the intersection point and clamp the point
+    // to 0/NEAR (depending on float/int). This retains the proper "distance" for projections but avoids dividing by 
+    // negative/small values. Done via calculating the equation for the line between the two points, then using that to 
+    // find the new y value where x=0/NEAR for the invalid point
+    if (wall.v1.x < NEAR) {
+        float t = (NEAR - wall.v1.x) / (wall.v2.x - wall.v1.x);
+        wall.v1.y += t * (wall.v2.y - wall.v1.y);
+        wall.v1.x = NEAR;
+    } else if (wall.v2.x < NEAR) {
+        float t = (NEAR - wall.v2.x) / (wall.v1.x - wall.v2.x);
+        wall.v2.y += t * (wall.v1.y - wall.v2.y);
+        wall.v2.x = NEAR;
+    }
 
+    // Projection: 
+    // Convert 3D coordinates to 2D screen space coordinates on the VGA
+    // See https://sunshine2k.de/articles/algorithm/camperspscreentransform/simplisticcameraperspectivescreentransform.html
+    // Screen goes from 0 -> 640 in x and 0 -> 480 in y
+
+    const float d = VGA_WIDTH/2; 
+    // Note that d represents the distance from the player to the "view plane", or screen.
+    // d is calculated assuming a 90 degree FOV (field of view), which simplifies d to 1. 
+    // The calculation then reduces to just being half the screen width
+
+    // Note:
+    // This is where the 3D projection occurs, and the coordinates represent different values during these calculations 
+    //    i.e. the following converts 2D coordinates to 3D coordinates
+    //      x -> z
+    //      y -> x
+    //        -> y (introduced as floor / ceiling)
+    //    via the projection equasion:
+    //       x' = x / z
+    //       y' = y / z
+    //
+    //  x now means left right, y means up down, and z is distance from the camera
+    //  0/1 indicates point 0/1 of the wall
+    //  c/f means ceiling/floor
+    *x0 = wall.v1.y * d / wall.v1.x;
+    *x1 = wall.v2.y * d / wall.v2.x;
+
+    *yf0 = FloorHeight * d / wall.v1.x;
+    *yf1 = FloorHeight * d / wall.v2.x;
+
+    *yc0 = CeilHeight * d / wall.v1.x;
+    *yc1 = CeilHeight * d / wall.v2.x;
+
+    return 0;
+}
+
+void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1) {
+    // Back-facing
+    if(Screen_x1 <= Screen_x0) return;
+    // Entirely off one side of the screen
+    if (Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
+
+    float stepf = (Screen_yf1 - Screen_yf0) / (Screen_x1 - Screen_x0);
+    float stepc = (Screen_yc1 - Screen_yc0) / (Screen_x1 - Screen_x0);
+        
+    // Clamp the column range in float space BEFORE casting
+    float fxs = ceilf(Screen_x0);   if (fxs < 0)              fxs = 0;
+    float fxe = floorf(Screen_x1);  if (fxe > VGA_WIDTH - 1)  fxe = VGA_WIDTH - 1;
+    if (fxs > fxe) return;
+    short xs = (short)fxs;
+    short xe = (short)fxe;
+
+    // Start the heights at the first drawn column, measured from the unclamped endpoint
+    float yf = Screen_yf0 + (fxs - Screen_x0) * stepf;
+    float yc = Screen_yc0 + (fxs - Screen_x0) * stepc;
+
+    for (short ScreenColumn = xs; ScreenColumn <= xe; ScreenColumn++) {  
+        float top    = clamp(yc, 0, VGA_HEIGHT - 1);
+        float bottom = clamp(yf, 0, VGA_HEIGHT - 1);
+        // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
+        if (bottom > top) {
+            drawVLine(ScreenColumn, (short)top, (short)(bottom - top), WHITE);
+        }
+        yf += stepf;
+        yc += stepc;
+    }
+
+    // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x1, (short)Screen_yf1, WHITE);
+    // drawLine((short)Screen_x0, (short)Screen_yc0, (short)Screen_x1, (short)Screen_yc1, WHITE);
+    // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x0, (short)Screen_yc0, WHITE);
+    // drawLine((short)Screen_x1, (short)Screen_yf1, (short)Screen_x1, (short)Screen_yc1, WHITE);
+
+}
+
+/*
+STEPS:
+  Sectors
+    Find current player's sector
+        Keep track, only check for changes
+    Organize sectors from farthest to closest
+        Sectors in the player's current sector go last, so outside, current, inside
+    Loop through the sectors from closest to farthest
+
+  Walls
+      From that loop, start rendering the walls
+          Apply world translation to center around the player
+          Apply clipping against the view frustum
+          Use projection to convert 2D -> 3D
+          Convert a 3D projection -> screen space
+          Use linear interpolation to draw each column of the wall
+
+  List of fncs
+    FindCurrentSector()
+    SortSectorsByDistance() (closest -> farthest)
+    - loop by sectors -
+      SortWallsByDistance() (closest -> farthest)
+      - loop by walls -
+        TransformWallAroundPlayer() -done
+        ProjectTo3DSpace()          -done
+        ConvertToScreenSpace()      -done
+        DrawWallColumns()           -done
+*/
+void Render(sector_t sector) {
+
+  float FloorHeight = sector.floor - player.height;
+  float CeilHeight =  sector.celing - player.height;
+
+  for (int i=0; i<sector.NumWalls; i++) {
+    wall_t CurrentWall = sector.wall[i];
+
+    // Translate the 2D wall coordinates around the player. Includes shifting and rotation
+    TransformWallAroundPlayer(player, &CurrentWall);
+
+    // Convert 2D coordinates to player's projection view (3D space)
+    float x0; float x1; float yf0; float yf1; float yc0; float yc1;
+    bool skip = ProjectTo3DSpace(CurrentWall, FloorHeight, CeilHeight, &x0, &x1, &yf0, &yf1, &yc0, &yc1);
+    if(skip) return;
+
+    // Convert 3D coordinates to screen space coordinates x,y
+    float Screen_x0 =  ConvertHorizontalFovToScreen  (x0);
+    float Screen_x1 =  ConvertHorizontalFovToScreen  (x1);
+    float Screen_yf0 = ConvertVerticalFovToScreen    (yf0);
+    float Screen_yf1 = ConvertVerticalFovToScreen    (yf1);
+    float Screen_yc0 = ConvertVerticalFovToScreen    (yc0);
+    float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
+  
+    // Draw the wall on the screen
+    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1);
   }
 
-
-  // Convert 2D coordinates to player's projection view
-  x[0] = wall.v1.x * d / wall.v1.y;
-  x[1] = wall.v2.x * d / wall.v2.y;
-
-  yFloor[0] = FloorHeight * d / wall.v1.y;
-  yFloor[1] = FloorHeight * d / wall.v2.y;
-
-  yCeil[0] = CeilHeight * d / wall.v2.y;
-  yCeil[1] = CeilHeight * d / wall.v2.y;
-
-  // Convert new 3D coordinates to 2D screen coordinates
-  // Screen goes from 0 -> 640 in x and 0 -> 480 in y
-
-  x[0]      = ConvertHorizontalFovToScreen  (x[0]);
-  x[1]      = ConvertHorizontalFovToScreen  (x[1]);
-  yFloor[0] = ConvertVerticalFovToScreen    (yFloor[0]);
-  yFloor[1] = ConvertVerticalFovToScreen    (yFloor[1]);
-  yCeil[0]  = ConvertVerticalFovToScreen    (yCeil[0]);
-  yCeil[1]  = ConvertVerticalFovToScreen    (yCeil[1]);
-
-  // drawPixel((short)x[0], (short)yFloor[0], WHITE);
-  // drawPixel((short)x[0], (short)yCeil[0], WHITE);
-  // drawPixel((short)x[1], (short)yFloor[1], WHITE);
-  // drawPixel((short)x[1], (short)yCeil[1], WHITE);
-
-  drawLine((short)x[0], (short)yFloor[0], (short)x[1], (short)yFloor[1], WHITE);
-  drawLine((short)x[0], (short)yCeil[0], (short)x[1], (short)yCeil[1], WHITE);
-  drawLine((short)x[0], (short)yFloor[0], (short)x[0], (short)yCeil[0], WHITE);
-  drawLine((short)x[1], (short)yFloor[1], (short)x[1], (short)yCeil[1], WHITE);
 }
 
+// Minimap Functions
+int MiniMapClip(float x, float y) {
+
+    int code = 0;
+
+    if (x < MAP_X) code |= LEFT;
+    else if (x > MAP_X + MAP_WIDTH) code |= RIGHT;
+
+    if (y < MAP_Y) code |= TOP;
+    else if (y > MAP_Y + MAP_HEIGHT) code |= BOTTOM;
+
+    return code;
+}
+
+int ClipLine(int *x0, int *y0, int *x1, int *y1) {
+
+    int code0 = MiniMapClip(*x0, *y0);
+    int code1 = MiniMapClip(*x1, *y1);
+
+    while (1) {
+
+        if (!(code0 | code1)) return 1;
+
+        if (code0 & code1) return 0;
+
+        int codeOut = code0 ? code0 : code1;
+
+        float x, y;
+
+        if (codeOut & TOP) {
+            x = *x0 + (*x1 - *x0) *
+                (MAP_Y - *y0) / (*y1 - *y0);
+            y = MAP_Y;
+        }
+        else if (codeOut & BOTTOM) {
+            x = *x0 + (*x1 - *x0) *
+                (MAP_Y + MAP_HEIGHT - *y0) / (*y1 - *y0);
+            y = MAP_Y + MAP_HEIGHT;
+        }
+        else if (codeOut & RIGHT) {
+            y = *y0 + (*y1 - *y0) *
+                (MAP_X + MAP_WIDTH - *x0) / (*x1 - *x0);
+            x = MAP_X + MAP_WIDTH;
+        }
+        else {
+            y = *y0 + (*y1 - *y0) *
+                (MAP_X - *x0) / (*x1 - *x0);
+            x = MAP_X;
+        }
+
+        if (codeOut == code0) {
+            *x0 = (int)x;
+            *y0 = (int)y;
+            code0 = MiniMapClip(*x0, *y0);
+        }
+        else {
+            *x1 = (int)x;
+            *y1 = (int)y;
+            code1 = MiniMapClip(*x1, *y1);
+        }
+    }
+}
+
+void MiniMap(wall_t wall[], int numWalls) {
+
+  // Draw walls
+  for (int i = 0; i < numWalls; i++) {
+    int sx[2], sy[2];
+    wall_t CurrentWall = wall[i];
+
+    TransformWallAroundPlayer(player, &CurrentWall);
+
+    sx[0] = MAP_CENTER_X + CurrentWall.v1.x * MAP_SCALE;
+    sy[0] = MAP_CENTER_Y + CurrentWall.v1.y * MAP_SCALE;
+
+    sx[1] = MAP_CENTER_X + CurrentWall.v2.x * MAP_SCALE;
+    sy[1] = MAP_CENTER_Y + CurrentWall.v2.y * MAP_SCALE;
+
+    // Clip wall to MiniMap boundary
+    if (ClipLine(&sx[0], &sy[0], &sx[1], &sy[1])) {
+        drawLine(sx[0], sy[0], sx[1], sy[1], WHITE);
+    }
+  }
+
+  // Draw MiniMap boundary
+  drawRect(MAP_X, MAP_Y,
+          MAP_WIDTH, MAP_HEIGHT, WHITE);
+
+  // Draw Player
+  fillCircle(MAP_CENTER_X,
+            MAP_CENTER_Y, 1, RED);
+}
 
 // Protothreads //
 
+sector_t sector;
+wall_t wall[4];
 // Rendering on core 0
 static PT_THREAD (protothread_render(struct pt *pt))
 {
@@ -261,22 +499,19 @@ static PT_THREAD (protothread_render(struct pt *pt))
     PT_BEGIN(pt);
 
     // Render setup
-    wall_t wall[4];
-    wall_t TranslatedWall;
-    // See: https://coordinategrid.com/
+    // Use temporarily: https://coordinategrid.com/
     // init_wall(&wall[0], 4, 2, 8, 2); // Initialize wall with coordinates
     // init_wall(&wall[1], 8, 2, 8, -2); // Initialize wall with coordinates
     // init_wall(&wall[2], 8, -2, 4, -2); // Initialize wall with coordinates
     // init_wall(&wall[3], 4, -2, 4, 2); // Initialize wall with coordinates
 
-    init_wall(&wall[0], -1, 5, 1, 5); // Initialize wall with coordinates
+    init_wall(&wall[0], 6, 4, 6, -4); // Initialize wall with coordinates
     init_wall(&wall[1], -1, 5, -1, 10); // Initialize wall with coordinates
     init_wall(&wall[2], -1, 10, 1, 10); // Initialize wall with coordinates
     init_wall(&wall[3], 1, 10, 1, 5); // Initialize wall with coordinates
 
     // init_wall(&wall[0], 10, 0, 10, 1); // Initialize wall with coordinates
 
-    sector_t sector;
     sector.NumWalls = 1;
     sector.floor = 0;
     sector.celing = 1;
@@ -291,17 +526,14 @@ static PT_THREAD (protothread_render(struct pt *pt))
       PT_YIELD_UNTIL(pt, draw_start_signal()) ;
       // Clear the buffer
       clearLowFrame(0, BLACK);
+      // Tell core 1 to draw as well
+      PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
-      for (int i=0; i<sector.NumWalls; i++) {
-        float floor =   sector.floor - player.height;
-        float ceiling = sector.celing - player.height;
-        Render(wall[i], floor, ceiling); // Render the wall with floor and ceiling heights
-
-        // Keep track of vertical lines drawn and don't redraw over them
-      }
+      Render(sector);
 
       static char AngleStr[32];
-      snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
+      // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
+      snprintf(AngleStr, sizeof(int), "%d", (int) (player.angle * 180.0/M_PI));        
       drawTextGLCD(10, 10, "Angle:", WHITE, BLACK);
       drawTextGLCD(10, 20, AngleStr, WHITE, BLACK);
 
@@ -309,9 +541,6 @@ static PT_THREAD (protothread_render(struct pt *pt))
     } // END WHILE(1)
   PT_END(pt);
 } // animation thread
-
-
-
 
 // ==================================================
 // === Keypad thread 
@@ -329,6 +558,9 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
     // State Machine Variables
     static enum DebouncerState DebounceState = NotPressed;
     static int PotentialKeypress = -1;
+
+    static const float TWO_PI       = 2.0f*M_PI;
+    static const float FIVE_DEGREES = 0.0872665f;
 
     while(1) {
 
@@ -392,26 +624,34 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
         switch (CurrentKeyPressed) {
             // Forward
             case 2:
-              player.x += sin_lut[player.angle] * movement;
-              player.y += cos_lut[player.angle] * movement;
+            //   player.x += cos_lut[player.angle] * movement;
+            //   player.y += sin_lut[player.angle] * movement;
+              player.x += cosf(player.angle) * movement;
+              player.y += sinf(player.angle) * movement;
               break;
 
             // Backward
             case 5:
-              player.x -= sin_lut[player.angle] * movement;
-              player.y -= cos_lut[player.angle] * movement;
+            //   player.x -= cos_lut[player.angle] * movement;
+            //   player.y -= sin_lut[player.angle] * movement;
+              player.x -= cosf(player.angle) * movement;
+              player.y -= sinf(player.angle) * movement;
               break;
 
             // Strafe Left
             case 4:
-              player.x -= cos_lut[player.angle] * movement;
-              player.y += sin_lut[player.angle] * movement;
+            //   player.x -= sin_lut[player.angle] * movement;
+            //   player.y += cos_lut[player.angle] * movement;
+              player.x -= sinf(player.angle) * movement;
+              player.y += cosf(player.angle) * movement;
               break;
 
             // Strafe Right
             case 6:
-              player.x += cos_lut[player.angle] * movement;
-              player.y -= sin_lut[player.angle] * movement;
+            //   player.x += sin_lut[player.angle] * movement;
+            //   player.y -= cos_lut[player.angle] * movement;
+              player.x += sinf(player.angle) * movement;
+              player.y -= cosf(player.angle) * movement;
               break;
 
             // Fly Up
@@ -426,18 +666,25 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
 
             // Rotate Left  
             case 1:
-              player.angle -= 5;
+              // player.angle -= 5;
+              player.angle += FIVE_DEGREES;
+              if (player.angle >= TWO_PI) player.angle -= TWO_PI;
               break;
 
             // Rotate Right
             case 3:
-              player.angle += 5;
+              // player.angle += 5;
+              player.angle -= FIVE_DEGREES;
+              if (player.angle < 0.0f) player.angle += TWO_PI;
               break;
 
             default:
               break;
         }
 
+        
+        // if(player.angle > 2*M_PI) {player.angle -= 2*M_PI;}
+        // else if(player.angle < 2*M_PI) {player.angle += 2*M_PI;}
 
       PT_YIELD_usec(100000) ;    //30000
     }
@@ -464,57 +711,83 @@ static PT_THREAD (protothread_serial(struct pt *pt))
         // convert input string to number
         sscanf(pt_serial_in_buffer,"%c", &classifier) ;
 
-        switch (classifier) {
-            // Forward
-            case 'w':
-              player.x += sin_lut[player.angle] * movement;
-              player.y += cos_lut[player.angle] * movement;
-              break;
+        // switch (classifier) {
+            // // Forward
+            // case 'w':
+            // //   player.x += cos_lut[player.angle] * movement;
+            // //   player.y += sin_lut[player.angle] * movement;
+            //   player.x += cosf(player.angle) * movement;
+            //   player.y += sinf(player.angle) * movement;
+            //   break;
 
-            // Backward
-            case 's':
-              player.x -= sin_lut[player.angle] * movement;
-              player.y -= cos_lut[player.angle] * movement;
-              break;
+            // // Backward
+            // case 'a':
+            // //   player.x -= cos_lut[player.angle] * movement;
+            // //   player.y -= sin_lut[player.angle] * movement;
+            //   player.x -= cosf(player.angle) * movement;
+            //   player.y -= sinf(player.angle) * movement;
+            //   break;
 
-            // Strafe Left
-            case 'a':
-              player.x -= cos_lut[player.angle] * movement;
-              player.y += sin_lut[player.angle] * movement;
-              break;
+            // // Strafe Left
+            // case 's':
+            // //   player.x -= sin_lut[player.angle] * movement;
+            // //   player.y += cos_lut[player.angle] * movement;
+            //   player.x -= sinf(player.angle) * movement;
+            //   player.y += cosf(player.angle) * movement;
+            //   break;
 
-            // Strafe Right
-            case 'd':
-              player.x += cos_lut[player.angle] * movement;
-              player.y -= sin_lut[player.angle] * movement;
-              break;
+            // // Strafe Right
+            // case 'd':
+            // //   player.x += sin_lut[player.angle] * movement;
+            // //   player.y -= cos_lut[player.angle] * movement;
+            //   player.x += sinf(player.angle) * movement;
+            //   player.y -= cosf(player.angle) * movement;
+            //   break;
 
-            // Fly Up
-            case 'z':
-              player.height += movement;
-              break;
+        //     // Fly Up
+        //     case 'z':
+        //       player.height += movement;
+        //       break;
 
-            // Fly Down
-            case 'x':
-              player.height -= movement;
-              break;
+        //     // Fly Down
+        //     case 'x':
+        //       player.height -= movement;
+        //       break;
 
-            // Rotate Left  
-            case 'q':
-              player.angle -= 1;
-              break;
+        //     // Rotate Left  
+        //     case 'q':
+        //       player.angle -= 1;
+        //       break;
 
-            // Rotate Right
-            case 'e':
-              player.angle += 1;
-              break;
+        //     // Rotate Right
+        //     case 'e':
+        //       player.angle += 1;
+        //       break;
 
-            default:
-              break;
-        }
+        //     default:
+        //       break;
+        // }
     }
     PT_END(pt) ;
 }
+
+
+// ==================================================
+// === Minimap Thread
+// ==================================================
+static PT_THREAD (protothread_minimap(struct pt *pt))
+{
+    PT_BEGIN(pt);
+
+    while (1) {
+        PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
+
+        MiniMap(wall, 1);
+    }
+
+    PT_END(pt);
+}
+
 
 // ========================================
 // === core 1 main -- started in main below
@@ -524,6 +797,8 @@ void core1_main(){
   pt_add_thread(protothread_keypad) ;
   // DEBUG PROTOTHREAD
   pt_add_thread(protothread_serial) ;
+  // Minimap protothread
+  pt_add_thread(protothread_minimap);
   // Start the scheduler
   pt_schedule_start ;
 }
@@ -560,10 +835,11 @@ int main(){
   gpio_pull_up((BASE_KEYPAD_PIN+5)) ;
   gpio_pull_up((BASE_KEYPAD_PIN+6)) ;
 
-  init_lookup_tables();
+  // init_lookup_tables();
 
   init_player(&player);
 
+  sem_init(&draw_semaphore, 0, 1) ;
 
   // start core 1 
   multicore_reset_core1();
