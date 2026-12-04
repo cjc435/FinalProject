@@ -312,7 +312,7 @@ int ClipLine(int *x0, int *y0, int *x1, int *y1) {
         }
     }
 }
-*/
+
 void GuideMap(wall_t wall[], int numWalls) {
 
     int sx[2], sy[2];
