@@ -326,8 +326,6 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
         if (bottom > top) {
             drawVLine(ScreenColumn, (short)top, (short)(bottom - top), WHITE);
         }
-        // short height = (short)(yf-yc); 
-        // drawVLine(ScreenColumn, (short)yc, height, WHITE) ;
         yf += stepf;
         yc += stepc;
     }
