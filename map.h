@@ -9,26 +9,24 @@ static sector_t sectors[NUM_SECTORS ? NUM_SECTORS : 1] = {
     // Sector 0
     {
         .wall = {
-            {{21, 9}, {23, 17}, false},
-            {{23, 17}, {13, 18}, false},
-            {{13, 18}, {7, 12}, false},
-            {{7, 12}, {21, 9}, false},
+            {{18, 6}, {22, 11}, false},
+            {{22, 11}, {21, 20}, false},
+            {{21, 20}, {7, 20}, false},
+            {{7, 20}, {6, 9}, false},
+            {{6, 9}, {18, 6}, false},
         },
-        .NumWalls = 4,
+        .NumWalls = 5,
         .floor = 0,
         .celing = 1
     },
     // Sector 1
     {
         .wall = {
-            {{17, 5}, {26, 6}, false},
-            {{26, 6}, {28, 12}, false},
-            {{28, 12}, {8, 7}, false},
-            {{8, 7}, {12, 4}, false},
-            {{12, 4}, {16, 4}, false},
-            {{16, 4}, {17, 5}, false},
+            {{9, 11}, {15, 10}, false},
+            {{15, 10}, {14, 12}, false},
+            {{14, 12}, {9, 11}, false},
         },
-        .NumWalls = 6,
+        .NumWalls = 3,
         .floor = 0,
         .celing = 1
     },
