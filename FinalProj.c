@@ -135,6 +135,34 @@ float cos_lut[BAM_SIZE];
 
 // Functions // 
 
+// Draw function, repurposed from the VGA library for more efficient vertical line drawing //
+// Bit masks for drawPixel routine
+#define TOPMASK 0b00001111
+#define BOTTOMMASK 0b11110000
+// Steal the draw_buffer variable from the VGA graphics file
+extern char * current_draw_buffer ;
+void drawVertLine(short x, short top, short bottom, char color) {
+    // Range checks (640x480 display)
+    // For the x variable, simply leave since the column is off screen
+    if((x > VGA_WIDTH-1) | (x < 0)) return;
+    // For the y variables, clamp the top and bottom values to the screen height. This will allow for drawing lines that are partially off screen
+    if (top < 0) {top = 0;} 
+    if (bottom > VGA_HEIGHT-1) {bottom = VGA_HEIGHT-1;}
+
+    // Which pixel is it? Shift by one to get the byte (two pixels/byte)
+    char * draw_loc = (current_draw_buffer + ((VGA_WIDTH * top + x) >> 1)) ;
+    // Is this pixel stored in the first 4 bits of the vga data array index, or the second
+    // 4 bits? Check, then mask. Draws to the current_draw_buffer
+    uint32_t mask;
+    // If the x value is odd, then the pixel is stored in the second 4 bits of the byte, so mask the first 4 bits. If even, then mask the second 4 bits
+    mask  = (x & 1) ? BOTTOMMASK : TOPMASK;
+    color = (x & 1) ? color : color << 4;
+
+    for (short i=0; i<bottom-top; i++) {
+      *(draw_loc + i*(VGA_WIDTH/2)) = (*(draw_loc + i*(VGA_WIDTH/2)) & mask) | color ;
+    }
+}
+
 // BAM
 // void init_lookup_tables(void) {
 
@@ -320,16 +348,15 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
     float yc = Screen_yc0 + (fxs - Screen_x0) * stepc;
 
     for (short ScreenColumn = xs; ScreenColumn <= xe; ScreenColumn++) {  
-        float top    = clamp(yc, 0, VGA_HEIGHT - 1);
-        float bottom = clamp(yf, 0, VGA_HEIGHT - 1);
         // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
-        if (bottom > top) {
-            drawVLine(ScreenColumn, (short)top, (short)(bottom - top), WHITE);
+        if (yf > yc) {
+            drawVertLine(ScreenColumn, (short)yc, (short)(yf), WHITE);
         }
         yf += stepf;
         yc += stepc;
     }
 
+    // DEBUG for wireframe representation
     // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x1, (short)Screen_yf1, WHITE);
     // drawLine((short)Screen_x0, (short)Screen_yc0, (short)Screen_x1, (short)Screen_yc1, WHITE);
     // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x0, (short)Screen_yc0, WHITE);
@@ -394,6 +421,7 @@ void Render(sector_t sector) {
   }
 
 }
+
 
 // Minimap Functions
 int MiniMapClip(float x, float y) {
@@ -530,12 +558,6 @@ static PT_THREAD (protothread_render(struct pt *pt))
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
       Render(sector);
-
-      static char AngleStr[32];
-      // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
-      snprintf(AngleStr, sizeof(int), "%d", (int) (player.angle * 180.0/M_PI));        
-      drawTextGLCD(10, 10, "Angle:", WHITE, BLACK);
-      drawTextGLCD(10, 20, AngleStr, WHITE, BLACK);
 
      // NEVER exit while
     } // END WHILE(1)
@@ -783,6 +805,12 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
         PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
 
         MiniMap(wall, 1);
+
+        static char AngleStr[32];
+        // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
+        snprintf(AngleStr, sizeof(int), "%d", (int) (player.angle * 180.0/M_PI));        
+        drawTextGLCD(10, 10, "Angle:", WHITE, BLACK);
+        drawTextGLCD(10, 20, AngleStr, WHITE, BLACK);
     }
 
     PT_END(pt);
