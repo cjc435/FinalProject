@@ -493,7 +493,7 @@ class MapEditor:
 
             # Declare sector array
             file.write(
-                f"sector_t sector[{len(sectors)}];\n\n"
+                f"sector_t sector[NUM_SECTORS];\n\n"
             )
 
             # Initialization function
