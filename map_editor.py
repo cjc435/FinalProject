@@ -524,7 +524,7 @@ class MapEditor:
             # Player
             x, y = self.player_position
 
-            file.write("static player_t player = {\n")
+            file.write("static player_t map_player = {\n")
 
             file.write(f"    .x = {x},\n")
             file.write(f"    .y = {y},\n")
