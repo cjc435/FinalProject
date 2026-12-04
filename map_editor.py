@@ -72,6 +72,8 @@ class MapEditor:
 
         # Keyboard controls
         self.root.bind("<Command-z>", self.undo)
+        # Export map
+        self.root.bind("<Command-s>", self.export_map)
         # Player movement controls
         self.root.bind("<Up>", self.move_player)
         self.root.bind("<Down>", self.move_player)
@@ -285,7 +287,46 @@ class MapEditor:
 
         print("Wall group ended")
 
+        # ======================================
+    # Export Map
+    # ======================================
 
+    def export_map(self, event=None):
+
+        filename = "map.txt"
+
+        with open(filename, "w") as file:
+
+            file.write("<map>\n")
+
+            # Export walls
+            file.write("    <walls>\n")
+
+            for group in self.groups:
+
+                for i in range(len(group.points) - 1):
+
+                    x0, y0 = group.points[i]
+                    x1, y1 = group.points[i + 1]
+
+                    file.write(
+                        f'        <wall x0="{x0}" y0="{y0}" '
+                        f'x1="{x1}" y1="{y1}" />\n'
+                    )
+
+            file.write("    </walls>\n")
+
+            # Export player
+            x, y = self.player_position
+
+            file.write(
+                f'    <player x="{x}" y="{y}" '
+                f'angle="{self.player_angle}" />\n'
+            )
+
+            file.write("</map>\n")
+
+        print(f"Map exported to {filename}")
     # ======================================
     # Command + Z: Undo
     # ======================================
@@ -337,5 +378,4 @@ if __name__ == "__main__":
     root = tk.Tk()
 
     editor = MapEditor(root)
-
     root.mainloop()
