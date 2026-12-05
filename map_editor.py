@@ -1,5 +1,36 @@
+"""DOOM Map Editor — Windows and macOS
+
+SETUP (Python 3.10 or newer)
+Windows: install Python from https://www.python.org/downloads/ with Tcl/Tk
+         enabled. In PowerShell or Command Prompt, run:
+             py -m tkinter
+             py map_editor.py
+macOS:   use a Python installation with Tkinter, for example:
+             brew install python@3.13 python-tk@3.13
+             python3.13 map_editor.py
+
+CONTROLS
+Left click          Add a point / connect a wall
+Right click         Finish an open sector (including a single wall)
+Enter               Close a sector (at least three points)
+Click first point   Close a sector
+Arrow keys          Move player
+Q / E               Rotate player counterclockwise / clockwise
+Ctrl+Z / Cmd+Z      Undo
+Ctrl+S / Cmd+S      Export map.h (next to this script; overwrites old file)
+
+C INTEGRATION
+Include map.h in one C source file after your sector_t and player_t typedefs
+and the declaration or definition of init_wall(x0, y0, x1, y1).
+Call init_all_sectors() and init_player() during startup.
+Each sector supports up to 8 walls; nested sectors use the same array.
+Coordinates use grid units, Y increases downward, and angles are in degrees.
+Angle 0 points right; positive angles rotate counterclockwise on the screen.
+"""
+
 import tkinter as tk
 import math
+from pathlib import Path
 from dataclasses import dataclass, field
 
 
@@ -38,7 +69,7 @@ class MapEditor:
 
         self.root = root
         self.root.title("DOOM Map Editor")
-        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}")
+        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT + 50}")
 
         # Sector information
         self.sectors: list[Sector] = []
@@ -50,6 +81,12 @@ class MapEditor:
 
         self.player_id = None
         self.direction_id = None
+
+        # Display controls above the canvas.
+        tk.Label(root, text="Left click: add wall | Right click: end sector | Enter: close sector",
+                 anchor="w").pack(fill="x")
+        tk.Label(root, text="Arrows: move | Q/E: rotate | Ctrl/Cmd+Z: undo | Ctrl/Cmd+S: export",
+                 anchor="w").pack(fill="x")
 
         # Create canvas
         self.canvas = tk.Canvas(
@@ -68,11 +105,17 @@ class MapEditor:
         self.canvas.bind("<Button-1>", self.on_click)
         self.canvas.bind("<Button-2>", self.stop_drawing)
         self.canvas.bind("<Button-3>", self.stop_drawing)
-        self.canvas.bind("<Control-Button-1>", self.stop_drawing)
+        if self.root.tk.call("tk", "windowingsystem") == "aqua":
+            self.canvas.bind("<Control-Button-1>", self.stop_drawing)
 
         # Keyboard controls
-        self.root.bind("<Command-z>", self.undo)
-        self.root.bind("<Command-s>", self.export_map)
+        self.root.bind("<Control-z>", self.undo)
+        self.root.bind("<Control-s>", self.export_map)
+
+        # Command shortcuts are only available on macOS.
+        if self.root.tk.call("tk", "windowingsystem") == "aqua":
+            self.root.bind("<Command-z>", self.undo)
+            self.root.bind("<Command-s>", self.export_map)
         self.root.bind("<Return>", self.close_sector)
 
         # Player movement
@@ -422,24 +465,12 @@ class MapEditor:
 
 
     # ======================================
-    # Export Map
-    # ======================================
-
-        # ======================================
-    # Export Map to C Header
-    # ======================================
-
-        # ======================================
-    # Export Map to C Header
-    # ======================================
-
-        # ======================================
     # Export Map to C Header
     # ======================================
 
     def export_map(self, event=None):
 
-        filename = "map.h"
+        filename = Path(__file__).resolve().with_name("map.h")
 
         sectors = []
 
@@ -481,7 +512,7 @@ class MapEditor:
             return
 
         # Create C header file
-        with open(filename, "w") as file:
+        with open(filename, "w", encoding="utf-8", newline="\n") as file:
 
             file.write("#ifndef MAP_H\n")
             file.write("#define MAP_H\n\n")
@@ -495,6 +526,8 @@ class MapEditor:
             file.write(
                 f"sector_t sector[NUM_SECTORS];\n\n"
             )
+
+            file.write("player_t player;\n\n")
 
             # Initialization function
             file.write("void init_all_sectors(void)\n")
@@ -532,74 +565,21 @@ class MapEditor:
 
             file.write("}\n\n")
 
+            # Player initialization
+            x, y = self.player_position
+            file.write("void init_player(void)\n")
+            file.write("{\n")
+            file.write(f"    player.x = {x};\n")
+            file.write(f"    player.y = {y};\n")
+            file.write("    player.height = 0.5;\n")
+            file.write(f"    player.angle = {self.player_angle};\n")
+            file.write("}\n\n")
+
             file.write("#endif\n")
 
         print(f"Map exported to {filename}")
 
         return "break"
-    # def export_map(self, event=None):
-
-    #     filename = "map.txt"
-
-    #     with open(filename, "w") as file:
-
-    #         file.write("<map>\n")
-
-    #         file.write("    <sectors>\n")
-
-    #         for sector_id, sector in enumerate(self.sectors):
-
-    #             if len(sector.points) < 2:
-    #                 continue
-
-    #             closed = int(sector.closed)
-
-    #             file.write(
-    #                 f'        <sector id="{sector_id}" '
-    #                 f'closed="{closed}">\n'
-    #             )
-
-    #             # Export connected walls
-    #             for i in range(len(sector.points) - 1):
-
-    #                 x0, y0 = sector.points[i]
-    #                 x1, y1 = sector.points[i + 1]
-
-    #                 file.write(
-    #                     f'            <wall '
-    #                     f'x0="{x0}" y0="{y0}" '
-    #                     f'x1="{x1}" y1="{y1}" />\n'
-    #                 )
-
-    #             # Export closing wall
-    #             if sector.closed:
-
-    #                 x0, y0 = sector.points[-1]
-    #                 x1, y1 = sector.points[0]
-
-    #                 file.write(
-    #                     f'            <wall '
-    #                     f'x0="{x0}" y0="{y0}" '
-    #                     f'x1="{x1}" y1="{y1}" />\n'
-    #                 )
-
-    #             file.write("        </sector>\n")
-
-    #         file.write("    </sectors>\n")
-
-    #         # Export player
-    #         x, y = self.player_position
-
-    #         file.write(
-    #             f'    <player x="{x}" y="{y}" '
-    #             f'angle="{self.player_angle}" />\n'
-    #         )
-
-    #         file.write("</map>\n")
-
-    #     print(f"Map exported to {filename}")
-
-    #     return "break"
 
 
 # ==========================================
