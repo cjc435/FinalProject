@@ -318,27 +318,33 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
     // Entirely off one side of the screen
     if (Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
 
-    float stepf = (Screen_yf1 - Screen_yf0) / (Screen_x1 - Screen_x0);
-    float stepc = (Screen_yc1 - Screen_yc0) / (Screen_x1 - Screen_x0);
+    float stepfloor = (Screen_yf1 - Screen_yf0) / (Screen_x1 - Screen_x0);
+    float stepceiling = (Screen_yc1 - Screen_yc0) / (Screen_x1 - Screen_x0);
         
     // Clamp the column range in float space BEFORE casting
-    float fxs = ceilf(Screen_x0);   if (fxs < 0)              fxs = 0;
-    float fxe = floorf(Screen_x1);  if (fxe > VGA_WIDTH - 1)  fxe = VGA_WIDTH - 1;
-    if (fxs > fxe) return;
-    short xs = (short)fxs;
-    short xe = (short)fxe;
+    float ClampedColumnStart = ceilf(Screen_x0);   
+    if (ClampedColumnStart < 0) {ClampedColumnStart = 0;}
+
+    float ClampedColumnEnd = floorf(Screen_x1);  
+    if (ClampedColumnEnd > VGA_WIDTH - 1) {ClampedColumnEnd = VGA_WIDTH - 1;}
+
+    if (ClampedColumnStart > ClampedColumnEnd) return; // Don't draw backfacing walls, maybe change?
+
+    short ScreenColumnStart = (short)ClampedColumnStart;
+    short ScreenColumnEnd = (short)ClampedColumnEnd;
 
     // Start the heights at the first drawn column, measured from the unclamped endpoint
-    float yf = Screen_yf0 + (fxs - Screen_x0) * stepf;
-    float yc = Screen_yc0 + (fxs - Screen_x0) * stepc;
+    float floor = Screen_yf0 + (ClampedColumnStart - Screen_x0) * stepfloor;
+    float ceiling = Screen_yc0 + (ClampedColumnStart - Screen_x0) * stepceiling;
 
-    for (short ScreenColumn = xs; ScreenColumn <= xe; ScreenColumn++) {  
+    for (short ScreenColumn = ScreenColumnStart; ScreenColumn <= ScreenColumnEnd; ScreenColumn++) {  
         // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
-        if (yf > yc) {
-            drawVertLine(ScreenColumn, (short)yc, (short)(yf), WHITE);
+        // Therefore, check if the floor is above the ceiling
+        if (floor > ceiling) {
+            drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), WHITE);
         }
-        yf += stepf;
-        yc += stepc;
+        floor += stepfloor;
+        ceiling += stepceiling;
     }
 
     // DEBUG for wireframe representation
