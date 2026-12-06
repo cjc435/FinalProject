@@ -210,14 +210,6 @@ float ConvertVerticalFovToScreen(float y) {
 }
 
 
-// Initialize Functions
-void init_player(player_t *player) {
-  player->x = 0;
-  player->y = 0;
-  player->angle = 0;
-  player->height = 1;
-}
-
 wall_t init_wall(float x0, float y0, float x1, float y1) {
   wall_t wall;
   wall.v1.x = x0;
@@ -227,7 +219,7 @@ wall_t init_wall(float x0, float y0, float x1, float y1) {
   return wall;
 }
 
-#include "sectors.h"
+#include "map.h"
 
 // Rendering Functions
 void TransformWallAroundPlayer(player_t player, wall_t *wall) {
@@ -520,14 +512,6 @@ static PT_THREAD (protothread_render(struct pt *pt))
     // Render setup
     // Use temporarily: https://coordinategrid.com/
 
-    // sector.floor = 0;
-    // sector.ceiling = 1;
-    // sector.NumWalls = 1;
-    // sector.wall[0] = init_wall(6, 4, 6, -4); // Initialize wall with coordinates;
-    // sector.wall[1] = init_wall(-1, 5, -1, 10); // Initialize wall with coordinates;
-    // sector.wall[2] = init_wall(-1, 10, 1, 10); // Initialize wall with coordinates;
-    // sector.wall[3] = init_wall(1, 10, 1, 5); // Initialize wall with coordinates;
-
     while(1) {
       // Wait for the signal that the buffer's changed
       PT_YIELD_UNTIL(pt, draw_start_signal()) ;
@@ -536,7 +520,9 @@ static PT_THREAD (protothread_render(struct pt *pt))
       // Tell core 1 to draw as well
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
-      Render(sector[0]);
+      for(int i = 0; i<NUM_SECTORS; i++) {
+        Render(sector[i]);
+      }
 
      // NEVER exit while
     } // END WHILE(1)
@@ -783,7 +769,9 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
     while (1) {
         PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
 
-        MiniMap(sector[0].wall, sector[0].NumWalls);
+        for(int i = 0; i<NUM_SECTORS; i++) {
+          MiniMap(sector[i].wall, sector[i].NumWalls);
+        }
 
         static char AngleStr[32];
         // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        

@@ -567,12 +567,12 @@ class MapEditor:
 
             # Player initialization
             x, y = self.player_position
-            file.write("void init_player(void)\n")
+            file.write("void init_player(player_t *player)\n")
             file.write("{\n")
-            file.write(f"    player.x = {x};\n")
-            file.write(f"    player.y = {y};\n")
-            file.write("    player.height = 0.5;\n")
-            file.write(f"    player.angle = {self.player_angle};\n")
+            file.write(f"    player->x = {x};\n")
+            file.write(f"    player->y = {y};\n")
+            file.write("    player->height = 1;\n")
+            file.write(f"    player->angle = {self.player_angle};\n")
             file.write("}\n\n")
 
             file.write("#endif\n")
