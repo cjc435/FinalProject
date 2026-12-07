@@ -125,9 +125,7 @@ char color = WHITE ;
 semaphore_t draw_semaphore ;
 
 // Rendering
-player_t player;
-
-
+// player_t player;
 
 // BAM
 uint8_t degree_to_bam[DEG_SIZE];
@@ -374,33 +372,63 @@ void RasterizeFloorCeiling(sector_t sectors[], int numSectors) {
     const float cosA = cosf(player.angle);
     const float sinA = sinf(player.angle);
 
-    // Loop through every screen pixel
     for (int y = 0; y < VGA_HEIGHT; y++) {
+
+        float verticalDistance = y - centerY;
+
+        // Avoid division by zero at the horizon
+        if (fabsf(verticalDistance) < 0.001f) {
+            continue;
+        }
 
         for (int x = 0; x < VGA_WIDTH; x++) {
 
             float nearestDepth = 1.0e30f;
+            char pixelColor = BLACK;
             bool found = false;
-            bool isFloor = false;
 
-            // Floor: pixels below the horizon
-            if (y > centerY) {
+            for (int s = 0; s < numSectors; s++) {
 
-                for (int s = 0; s < numSectors; s++) {
+                // Check both floor and ceiling
+                float planeHeight[2] = {
+                    sectors[s].floor,
+                    sectors[s].ceiling
+                };
+
+                char planeColor[2] = {
+                    RED,
+                    BLUE
+                };
+
+                for (int p = 0; p < 2; p++) {
 
                     float heightDiff =
-                        player.height - sectors[s].floor;
+                        planeHeight[p] - player.height;
 
-                    if (heightDiff <= 0.0f) continue;
+                    // Plane must be on the opposite side
+                    // of the horizon from its height direction
+                    if (heightDiff * verticalDistance >= 0.0f) {
+                        continue;
+                    }
 
+                    if (fabsf(heightDiff) < 0.001f) {
+                        continue;
+                    }
+
+                    // Calculate distance from camera to plane
                     float depth =
-                        heightDiff * d / (y - centerY);
+                        fabsf(heightDiff) * d /
+                        fabsf(verticalDistance);
 
-                    if (depth >= nearestDepth) continue;
+                    if (depth >= nearestDepth) {
+                        continue;
+                    }
 
+                    // Calculate horizontal position
                     float lateral =
                         (x - centerX) * depth / d;
 
+                    // Transform camera coordinates to world coordinates
                     float wx = player.x
                              + depth * cosA
                              + lateral * sinA;
@@ -408,60 +436,23 @@ void RasterizeFloorCeiling(sector_t sectors[], int numSectors) {
                     float wy = player.y
                              + depth * sinA
                              - lateral * cosA;
-
+                    
+                    // Check whether the point belongs to this sector
                     if (PointInsideSector(wx, wy, &sectors[s])) {
+
                         nearestDepth = depth;
+                        pixelColor = planeColor[p];
                         found = true;
-                        isFloor = true;
                     }
                 }
             }
 
-            // Ceiling: pixels above the horizon
-            else {
-
-                for (int s = 0; s < numSectors; s++) {
-
-                    float heightDiff =
-                        sectors[s].ceiling - player.height;
-
-                    if (heightDiff <= 0.0f) continue;
-
-                    float depth =
-                        heightDiff * d / (centerY - y);
-
-                    if (depth >= nearestDepth) continue;
-
-                    float lateral =
-                        (x - centerX) * depth / d;
-
-                    float wx = player.x
-                             + depth * cosA
-                             + lateral * sinA;
-
-                    float wy = player.y
-                             + depth * sinA
-                             - lateral * cosA;
-
-                    if (PointInsideSector(wx, wy, &sectors[s])) {
-                        nearestDepth = depth;
-                        found = true;
-                        isFloor = false;
-                    }
-                }
-            }
-
-            // Draw flat floor / ceiling
             if (found) {
-
-                char pixelColor = isFloor ? RED : BLUE;
-
                 drawVLine(x, y, 1, pixelColor);
             }
         }
     }
 }
-
 /*
 STEPS:
   Sectors
