@@ -95,6 +95,8 @@ typedef struct {wall_t wall[8]; int NumWalls; float floor; float ceiling; } sect
 // typedef struct {float x; float y; float height; uint8_t angle;} player_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
 
+wall_t init_wall(float x0, float y0, float x1, float y1);
+
 #include "map.h"
 
 // typedef struct {int NumWalls; int floor; int ceil; wall_t wall;} sector_t;
@@ -186,19 +188,17 @@ float ConvertVerticalFovToScreen(float y) {
 }
 
 
-// Initialize Functions
-void init_player(player_t *player) {
-  player->x = 0;
-  player->y = 0;
-  player->angle = 0;
-  player->height = 1;
-}
+wall_t init_wall(float x0, float y0, float x1, float y1)
+{
+    wall_t wall;
 
-void init_wall(wall_t *wall, float x0, float y0, float x1, float y1) {
-  wall->v1.x = x0;
-  wall->v1.y = y0;
-  wall->v2.x = x1;
-  wall->v2.y = y1;
+    wall.v1.x = x0;
+    wall.v1.y = y0;
+    wall.v2.x = x1;
+    wall.v2.y = y1;
+    wall.isPortal = false;
+
+    return wall;
 }
 
 // void init_sector(sector_t sector, wall_t &wall, int NumWalls, int floor, int ceiling) {
@@ -302,7 +302,7 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
 
 void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1) {
     // Back-facing
-    if(Screen_x1 <= Screen_x0) return;
+    if (Screen_x1 <= Screen_x0) return;
     // Entirely off one side of the screen
     if (Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
 
@@ -338,6 +338,130 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
 
 }
 
+bool PointInsideSector(float x, float y, sector_t *sector) {
+
+    bool inside = false;
+
+    for (int i = 0, j = sector->NumWalls - 1;
+         i < sector->NumWalls;
+         j = i++) {
+
+        float xi = sector->wall[i].v1.x;
+        float yi = sector->wall[i].v1.y;
+
+        float xj = sector->wall[j].v1.x;
+        float yj = sector->wall[j].v1.y;
+
+        bool intersect =
+            ((yi > y) != (yj > y)) &&
+            (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
+
+        if (intersect) {
+            inside = !inside;
+        }
+    }
+
+    return inside;
+}
+
+void RasterizeFloorCeiling(sector_t sectors[], int numSectors) {
+
+    const float d = VGA_WIDTH / 2.0f;
+
+    const float centerX = (VGA_WIDTH - 1.0f) / 2.0f;
+    const float centerY = (VGA_HEIGHT - 1.0f) / 2.0f;
+
+    const float cosA = cosf(player.angle);
+    const float sinA = sinf(player.angle);
+
+    // Loop through every screen pixel
+    for (int y = 0; y < VGA_HEIGHT; y++) {
+
+        for (int x = 0; x < VGA_WIDTH; x++) {
+
+            float nearestDepth = 1.0e30f;
+            bool found = false;
+            bool isFloor = false;
+
+            // Floor: pixels below the horizon
+            if (y > centerY) {
+
+                for (int s = 0; s < numSectors; s++) {
+
+                    float heightDiff =
+                        player.height - sectors[s].floor;
+
+                    if (heightDiff <= 0.0f) continue;
+
+                    float depth =
+                        heightDiff * d / (y - centerY);
+
+                    if (depth >= nearestDepth) continue;
+
+                    float lateral =
+                        (x - centerX) * depth / d;
+
+                    float wx = player.x
+                             + depth * cosA
+                             + lateral * sinA;
+
+                    float wy = player.y
+                             + depth * sinA
+                             - lateral * cosA;
+
+                    if (PointInsideSector(wx, wy, &sectors[s])) {
+                        nearestDepth = depth;
+                        found = true;
+                        isFloor = true;
+                    }
+                }
+            }
+
+            // Ceiling: pixels above the horizon
+            else {
+
+                for (int s = 0; s < numSectors; s++) {
+
+                    float heightDiff =
+                        sectors[s].ceiling - player.height;
+
+                    if (heightDiff <= 0.0f) continue;
+
+                    float depth =
+                        heightDiff * d / (centerY - y);
+
+                    if (depth >= nearestDepth) continue;
+
+                    float lateral =
+                        (x - centerX) * depth / d;
+
+                    float wx = player.x
+                             + depth * cosA
+                             + lateral * sinA;
+
+                    float wy = player.y
+                             + depth * sinA
+                             - lateral * cosA;
+
+                    if (PointInsideSector(wx, wy, &sectors[s])) {
+                        nearestDepth = depth;
+                        found = true;
+                        isFloor = false;
+                    }
+                }
+            }
+
+            // Draw flat floor / ceiling
+            if (found) {
+
+                char pixelColor = isFloor ? RED : BLUE;
+
+                drawVLine(x, y, 1, pixelColor);
+            }
+        }
+    }
+}
+
 /*
 STEPS:
   Sectors
@@ -370,6 +494,7 @@ void Render(sector_t *sector) {
 
   float FloorHeight = sector->floor - player.height;
   float CeilHeight =  sector->ceiling - player.height;
+
 
   for (int i=0; i<sector->NumWalls; i++) {
     wall_t CurrentWall = sector->wall[i];
@@ -528,11 +653,14 @@ static PT_THREAD (protothread_render(struct pt *pt))
       PT_YIELD_UNTIL(pt, draw_start_signal()) ;
       // Clear the buffer
       clearLowFrame(0, BLACK);
-      // Tell core 1 to draw as well
+      // Tell core 1 to draw as well  
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
+      // Draw floor and ceiling first
+      RasterizeFloorCeiling(sector, NUM_SECTORS);
+
       for (int i = 0; i < NUM_SECTORS; i++) {
-          Render(&sectors[i]);
+          Render(&sector[i]);
       }
 
       static char AngleStr[32];
@@ -787,7 +915,7 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
         PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
 
         for (int i = 0; i < NUM_SECTORS; i++) {
-            MiniMap(sectors[i].wall, sectors[i].NumWalls);
+            MiniMap(sector[i].wall, sector[i].NumWalls);
         }
     }
 
@@ -843,10 +971,8 @@ int main(){
 
   // init_lookup_tables();
 
-  // init_player(&player);
-  player = map_player;
-
-  sem_init(&draw_semaphore, 0, 1) ;
+  init_player(&player);
+  init_all_sectors();
 
   // start core 1 
   multicore_reset_core1();
