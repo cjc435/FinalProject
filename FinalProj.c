@@ -91,7 +91,7 @@ typedef signed int fix15 ;
 // Typedefs
 typedef struct {float x; float y;} vector2d_t;
 typedef struct {vector2d_t v1; vector2d_t v2;} wall_t; // bool isPortal;
-typedef struct {float floor; float ceiling; int NumWalls; wall_t wall[6];} sector_t;
+typedef struct {float floor; float ceiling; char color; int NumWalls; wall_t wall[6];} sector_t;
 // typedef struct {float x; float y; float height; uint8_t angle;} player_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
 
@@ -312,9 +312,21 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
     return 0;
 }
 
-void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1) {
-    // Back-facing
-    if(Screen_x1 <= Screen_x0) return;
+void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1, char color) {
+    // Back-facing, swap them to draw the backsides of walls as well
+    if(Screen_x1 <= Screen_x0) {
+        float temp = Screen_x0;
+        Screen_x0 = Screen_x1;
+        Screen_x1 = temp;
+
+        temp = Screen_yf0;
+        Screen_yf0 = Screen_yf1;
+        Screen_yf1 = temp;
+
+        temp = Screen_yc0;
+        Screen_yc0 = Screen_yc1;
+        Screen_yc1 = temp;
+    }
     // Entirely off one side of the screen
     if (Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
 
@@ -328,6 +340,7 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
     float ClampedColumnEnd = floorf(Screen_x1);  
     if (ClampedColumnEnd > VGA_WIDTH - 1) {ClampedColumnEnd = VGA_WIDTH - 1;}
 
+    
     if (ClampedColumnStart > ClampedColumnEnd) return; // Don't draw backfacing walls, maybe change?
 
     short ScreenColumnStart = (short)ClampedColumnStart;
@@ -341,7 +354,7 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
         // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
         // Therefore, check if the floor is above the ceiling
         if (floor > ceiling) {
-            drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), WHITE);
+            drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), color);
         }
         floor += stepfloor;
         ceiling += stepceiling;
@@ -408,7 +421,7 @@ void Render(sector_t sector) {
     float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
   
     // Draw the wall on the screen
-    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1);
+    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1, sector.color);
   }
 
 }
