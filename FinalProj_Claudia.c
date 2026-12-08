@@ -696,6 +696,86 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
     PT_END(pt) ;
 }
 
+
+// ==================================================
+// === Serial thread 
+// ==================================================
+// This thread runs on core 1. Controls player movements via serial terminal for debug
+static PT_THREAD (protothread_serial(struct pt *pt))
+{
+    PT_BEGIN(pt) ;
+    static char classifier ;
+    float movement = 1;
+
+    while(1) {
+        sprintf(pt_serial_out_buffer, "input a command: (w,a,s,d)\n");
+        serial_write ;
+        // spawn a thread to do the non-blocking serial read
+        serial_read ;
+        // convert input string to number
+        sscanf(pt_serial_in_buffer,"%c", &classifier) ;
+
+        // switch (classifier) {
+            // // Forward
+            // case 'w':
+            // //   player.x += cos_lut[player.angle] * movement;
+            // //   player.y += sin_lut[player.angle] * movement;
+            //   player.x += cosf(player.angle) * movement;
+            //   player.y += sinf(player.angle) * movement;
+            //   break;
+
+            // // Backward
+            // case 'a':
+            // //   player.x -= cos_lut[player.angle] * movement;
+            // //   player.y -= sin_lut[player.angle] * movement;
+            //   player.x -= cosf(player.angle) * movement;
+            //   player.y -= sinf(player.angle) * movement;
+            //   break;
+
+            // // Strafe Left
+            // case 's':
+            // //   player.x -= sin_lut[player.angle] * movement;
+            // //   player.y += cos_lut[player.angle] * movement;
+            //   player.x -= sinf(player.angle) * movement;
+            //   player.y += cosf(player.angle) * movement;
+            //   break;
+
+            // // Strafe Right
+            // case 'd':
+            // //   player.x += sin_lut[player.angle] * movement;
+            // //   player.y -= cos_lut[player.angle] * movement;
+            //   player.x += sinf(player.angle) * movement;
+            //   player.y -= cosf(player.angle) * movement;
+            //   break;
+
+        //     // Fly Up
+        //     case 'z':
+        //       player.height += movement;
+        //       break;
+
+        //     // Fly Down
+        //     case 'x':
+        //       player.height -= movement;
+        //       break;
+
+        //     // Rotate Left  
+        //     case 'q':
+        //       player.angle -= 1;
+        //       break;
+
+        //     // Rotate Right
+        //     case 'e':
+        //       player.angle += 1;
+        //       break;
+
+        //     default:
+        //       break;
+        // }
+    }
+    PT_END(pt) ;
+}
+
+
 // ==================================================
 // === Minimap Thread
 // ==================================================
@@ -720,7 +800,9 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
 // ========================================
 void core1_main(){
   // Add keypad movement thread
-  pt_add_thread(protothread_keypad);
+  pt_add_thread(protothread_keypad) ;
+  // DEBUG PROTOTHREAD
+  pt_add_thread(protothread_serial) ;
   // Minimap protothread
   pt_add_thread(protothread_minimap);
   // Start the scheduler
