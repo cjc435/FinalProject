@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
 #include <string.h>
 // Include Pico libraries
 #include "pico/stdlib.h"
@@ -226,61 +227,104 @@ wall_t init_wall(float x0, float y0, float x1, float y1) {
 
 #include "map.h"
 
-// AI GENERATED SECTOR SORT CODE //
+// AI GENERATED SECTOR SECTOR SORTING CODE //
 
-      #define MAX_SECTORS 32
 
-      // Squared distance from point P to segment AB
-      static float DistSqPointToSegment(float px, float py, vector2d_t a, vector2d_t b)
-      {
-          float abx = b.x - a.x, aby = b.y - a.y;
-          float len2 = abx * abx + aby * aby;
-          float t = 0.0f;
-          if (len2 > 0.0f) {
-              t = ((px - a.x) * abx + (py - a.y) * aby) / len2;
-              t = fminf(fmaxf(t, 0.0f), 1.0f);
-          }
-          float dx = px - (a.x + t * abx);
-          float dy = py - (a.y + t * aby);
-          return dx * dx + dy * dy;
-      }
+          // Temporary sorting entry.
+          typedef struct
+          {
+              int index;
+              float depth;
+          } sector_sort_t;
 
-      // Squared distance from the player to the nearest point on any wall of the sector
-      static float SectorDistSq(const sector_t *s, const player_t *p)
-      {
-          float best = 999999.0f;
-          for (int i = 0; i < s->NumWalls; i++) {
-              float d = DistSqPointToSegment(p->x, p->y, s->wall[i].v1, s->wall[i].v2);
-              if (d < best) best = d;
-          }
-          return best;
-      }
+          // Persistent sorting workspace.
+          static sector_sort_t scratch[NUM_SECTORS];
 
-      // Fills order[] with sector indices, farthest first. The sectors array is not modified.
-      // Insertion sort: fast for small counts, and nearly free when the order barely
-      // changes between frames (pass the previous frame's order back in).
-      void SortSectorsFarthestFirst(const sector_t *sectors, int count,
-                                    const player_t *player, int *order)
-      {
-          if (count > MAX_SECTORS) count = MAX_SECTORS;
+          // Calculate a sector's depth along the player's viewing direction.
+          static float SectorDepth(
+              const sector_t *s,
+              const player_t *p,
+              float dx,
+              float dy)
+          {
+              float minDepth = INFINITY;
+              float maxDepth = -INFINITY;
 
-          float dist2[MAX_SECTORS];
-          for (int i = 0; i < count; i++) {
-              dist2[i] = SectorDistSq(&sectors[i], player);
-              order[i] = i;
-          }
+              int numWalls = s->NumWalls;
 
-          for (int i = 1; i < count; i++) {
-              int key = order[i];
-              float kd = dist2[key];
-              int j = i - 1;
-              while (j >= 0 && dist2[order[j]] < kd) {   // larger distance goes first
-                  order[j + 1] = order[j];
-                  j--;
+              // Protect against invalid wall counts.
+              if (numWalls > 8)
+                  numWalls = 8;
+
+              if (numWalls <= 0)
+                  return -INFINITY;
+
+              for (int i = 0; i < numWalls; i++)
+              {
+                  const wall_t *w = &s->wall[i];
+
+                  // Project both wall endpoints onto the view direction.
+                  float d1 = (w->v1.x - p->x) * dx +
+                            (w->v1.y - p->y) * dy;
+
+                  float d2 = (w->v2.x - p->x) * dx +
+                            (w->v2.y - p->y) * dy;
+
+                  if (d1 < minDepth) minDepth = d1;
+                  if (d2 < minDepth) minDepth = d2;
+
+                  if (d1 > maxDepth) maxDepth = d1;
+                  if (d2 > maxDepth) maxDepth = d2;
               }
-              order[j + 1] = key;
+
+              // Center of the sector's depth range.
+              return minDepth * 0.5f + maxDepth * 0.5f;
           }
-      }
+
+          // qsort comparator: farthest sectors first.
+          static int CompareSectors(const void *a, const void *b)
+          {
+              const sector_sort_t *s1 = a;
+              const sector_sort_t *s2 = b;
+
+              if (s1->depth > s2->depth) return -1;
+              if (s1->depth < s2->depth) return 1;
+
+              // Deterministic ordering when depths are equal.
+              return (s1->index > s2->index) -
+                    (s1->index < s2->index);
+          }
+
+          // Sort sectors from farthest to nearest.
+          void SortSectors(
+              const sector_t *sectors,
+              int count,
+              const player_t *player,
+              int *order,
+              sector_sort_t *scratch)
+          {
+              if (!sectors || !player || !order || !scratch || count <= 0)
+                  return;
+
+              // Calculate viewing direction ONCE.
+              float dx = cosf(player->angle);
+              float dy = sinf(player->angle);
+
+              // Calculate each sector's depth ONCE.
+              for (int i = 0; i < count; i++)
+              {
+                  scratch[i].index = i;
+                  scratch[i].depth = SectorDepth(
+                      &sectors[i], player, dx, dy);
+              }
+
+              // Sort cached depth values.
+              qsort(scratch, count, sizeof(sector_sort_t), CompareSectors);
+
+              // Produce the final sector index array.
+              for (int i = 0; i < count; i++)
+                  order[i] = scratch[i].index;
+          }
 
 // END AI GENERATED CODE //
 
@@ -601,7 +645,7 @@ static PT_THREAD (protothread_render(struct pt *pt))
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
       int order[NUM_SECTORS];
-      SortSectorsFarthestFirst(sector, NUM_SECTORS, &player, order);
+      SortSectors(sector, NUM_SECTORS, &player, order, scratch);
       for(int i = 0; i<NUM_SECTORS; i++) {
         Render(sector[order[i]]);
       }
