@@ -17,6 +17,11 @@ Click first point   Close a sector
 Arrow keys          Move player
 Q / E               Rotate player counterclockwise / clockwise
 Ctrl+Z / Cmd+Z      Undo
+<<<<<<< HEAD
+=======
+Sector dropdown     Select an existing sector or new sector defaults
+Apply properties    Set floor, ceiling and color for the selected sector
+>>>>>>> d200e10 (new map editor)
 Ctrl+S / Cmd+S      Export map.h (next to this script; overwrites old file)
 
 C INTEGRATION
@@ -29,6 +34,7 @@ Angle 0 points right; positive angles rotate counterclockwise on the screen.
 """
 
 import tkinter as tk
+from tkinter import ttk, messagebox
 import math
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -41,6 +47,7 @@ from dataclasses import dataclass, field
 WINDOW_WIDTH = 800
 WINDOW_HEIGHT = 600
 GRID_SIZE = 25
+COLORS = {"BLUE": "blue", "RED": "red", "GREEN": "green", "PINK": "hot pink", "WHITE": "gray", "BLACK": "black", "YELLOW": "gold", "CYAN": "cyan"}
 
 
 # ==========================================
@@ -57,6 +64,9 @@ class Sector:
     wall_ids: list[int] = field(default_factory=list)
 
     closed: bool = False
+    floor: int = 0
+    ceiling: int = 1
+    color: str = "BLUE"
 
 
 # ==========================================
@@ -69,7 +79,11 @@ class MapEditor:
 
         self.root = root
         self.root.title("DOOM Map Editor")
+<<<<<<< HEAD
         self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT + 50}")
+=======
+        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT + 110}")
+>>>>>>> d200e10 (new map editor)
 
         # Sector information
         self.sectors: list[Sector] = []
@@ -88,6 +102,33 @@ class MapEditor:
         tk.Label(root, text="Arrows: move | Q/E: rotate | Ctrl/Cmd+Z: undo | Ctrl/Cmd+S: export",
                  anchor="w").pack(fill="x")
 
+<<<<<<< HEAD
+=======
+        self.new_defaults = Sector()
+        self.sector_var = tk.StringVar(value="New sector")
+        self.floor_var = tk.StringVar(value="0")
+        self.ceiling_var = tk.StringVar(value="1")
+        self.color_var = tk.StringVar(value="BLUE")
+        toolbar = ttk.Frame(root, padding=5)
+        toolbar.pack(fill="x")
+        ttk.Label(toolbar, text="Sector:").pack(side="left")
+        self.sector_picker = ttk.Combobox(toolbar, textvariable=self.sector_var,
+                                          values=["New sector"], state="readonly", width=12)
+        self.sector_picker.pack(side="left", padx=4)
+        self.sector_picker.bind("<<ComboboxSelected>>", self.load_properties)
+        ttk.Label(toolbar, text="Floor:").pack(side="left")
+        ttk.Entry(toolbar, textvariable=self.floor_var, width=6).pack(side="left", padx=4)
+        ttk.Label(toolbar, text="Ceiling:").pack(side="left")
+        ttk.Entry(toolbar, textvariable=self.ceiling_var, width=6).pack(side="left", padx=4)
+        ttk.Label(toolbar, text="Color:").pack(side="left")
+        ttk.Combobox(toolbar, textvariable=self.color_var, values=list(COLORS),
+                     state="readonly", width=8).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Apply", command=self.apply_properties).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Export", command=self.export_map).pack(side="left")
+        self.status = tk.StringVar(value="Select a sector to edit its properties.")
+        ttk.Label(root, textvariable=self.status).pack(fill="x")
+
+>>>>>>> d200e10 (new map editor)
         # Create canvas
         self.canvas = tk.Canvas(
             root,
@@ -128,6 +169,40 @@ class MapEditor:
         self.root.bind("q", self.rotate_player)
         self.root.bind("e", self.rotate_player)
 
+
+    def selected_sector(self):
+        index = self.sector_picker.current() - 1
+        return self.sectors[index] if 0 <= index < len(self.sectors) else self.new_defaults
+
+    def refresh_sectors(self, selected=None):
+        self.sector_picker.configure(values=["New sector"] +
+                                     [f"Sector {i}" for i in range(len(self.sectors))])
+        index = next((i for i, sector in enumerate(self.sectors) if sector is selected), -1)
+        self.sector_picker.current(index + 1)
+        self.load_properties()
+
+    def load_properties(self, event=None):
+        sector = self.selected_sector()
+        self.floor_var.set(str(sector.floor))
+        self.ceiling_var.set(str(sector.ceiling))
+        self.color_var.set(sector.color)
+
+    def apply_properties(self):
+        try:
+            floor = int(self.floor_var.get())
+            ceiling = int(self.ceiling_var.get())
+            if ceiling <= floor:
+                raise ValueError("Ceiling must be greater than floor.")
+        except ValueError as exc:
+            messagebox.showerror("Invalid height", "Enter integer heights with ceiling greater than floor.")
+            return False
+        sector = self.selected_sector()
+        sector.floor, sector.ceiling, sector.color = floor, ceiling, self.color_var.get()
+        for wall_id in sector.wall_ids:
+            self.canvas.itemconfigure(wall_id, fill=COLORS[sector.color])
+        self.status.set(f"{self.sector_var.get()}: floor={floor}, ceiling={ceiling}, color={sector.color}")
+        self.canvas.focus_set()
+        return True
 
     # ======================================
     # Draw Grid
@@ -264,6 +339,8 @@ class MapEditor:
     # ======================================
 
     def move_player(self, event):
+        if event.widget is not self.canvas and event.widget is not self.root:
+            return
 
         x, y = self.player_position
 
@@ -299,6 +376,8 @@ class MapEditor:
     # ======================================
 
     def rotate_player(self, event):
+        if event.widget is not self.canvas and event.widget is not self.root:
+            return
 
         if event.keysym == "q":
             self.player_angle += 15
@@ -322,14 +401,19 @@ class MapEditor:
         if event.state & 0x0004:
             return
 
+        self.canvas.focus_set()
         point = self.snap_to_grid(event.x, event.y)
 
         # Start a new sector
         if self.current_sector is None:
 
-            self.current_sector = Sector()
-
+            if self.selected_sector() is self.new_defaults and not self.apply_properties():
+                return
+            self.current_sector = Sector(floor=self.new_defaults.floor,
+                                         ceiling=self.new_defaults.ceiling,
+                                         color=self.new_defaults.color)
             self.sectors.append(self.current_sector)
+            self.refresh_sectors(self.current_sector)
 
         sector = self.current_sector
 
@@ -354,6 +438,7 @@ class MapEditor:
             wall_id = self.draw_wall(previous, point)
 
             sector.wall_ids.append(wall_id)
+            self.canvas.itemconfigure(wall_id, fill=COLORS[sector.color])
 
         # Store new point
         point_id = self.draw_point(*point)
@@ -374,6 +459,7 @@ class MapEditor:
 
         self.current_sector = None
 
+        self.refresh_sectors()
         print("Sector ended")
 
         return "break"
@@ -384,6 +470,8 @@ class MapEditor:
     # ======================================
 
     def close_sector(self, event=None):
+        if event is not None and event.widget not in (self.root, self.canvas):
+            return
 
         sector = self.current_sector
 
@@ -403,6 +491,7 @@ class MapEditor:
         )
 
         sector.wall_ids.append(wall_id)
+        self.canvas.itemconfigure(wall_id, fill=COLORS[sector.color])
 
         sector.closed = True
 
@@ -410,6 +499,7 @@ class MapEditor:
 
         self.draw_player()
 
+        self.refresh_sectors()
         print("Sector closed")
 
 
@@ -435,6 +525,7 @@ class MapEditor:
             sector.closed = False
 
             self.current_sector = sector
+            self.refresh_sectors(sector)
 
             return
 
@@ -461,6 +552,7 @@ class MapEditor:
 
             self.current_sector = sector
 
+        self.refresh_sectors(self.current_sector)
         print("Undo completed")
 
 
@@ -470,6 +562,12 @@ class MapEditor:
 
     def export_map(self, event=None):
 
+<<<<<<< HEAD
+=======
+        if not self.apply_properties():
+            return "break"
+
+>>>>>>> d200e10 (new map editor)
         filename = Path(__file__).resolve().with_name("map.h")
 
         sectors = []
@@ -505,7 +603,7 @@ class MapEditor:
                 print("Error: Sector has more than 8 walls")
                 return
 
-            sectors.append(walls)
+            sectors.append((sector, walls))
 
         if not sectors:
             print("Error: No sectors to export")
@@ -516,6 +614,7 @@ class MapEditor:
 
             file.write("#ifndef MAP_H\n")
             file.write("#define MAP_H\n\n")
+            file.write('#include "VGA/vga16_graphics_v3.h"\n\n')
 
             # Number of sectors
             file.write(
@@ -533,13 +632,14 @@ class MapEditor:
             file.write("void init_all_sectors(void)\n")
             file.write("{\n")
 
-            for i, walls in enumerate(sectors):
+            for i, (sector, walls) in enumerate(sectors):
 
                 file.write(f"    // Sector {i}\n")
 
-                file.write(f"    sector[{i}].floor = 0;\n")
+                file.write(f"    sector[{i}].floor = {sector.floor};\n")
 
-                file.write(f"    sector[{i}].ceiling = 1;\n")
+                file.write(f"    sector[{i}].ceiling = {sector.ceiling};\n")
+                file.write(f"    sector[{i}].color = {sector.color};\n")
 
                 file.write(
                     f"    sector[{i}].NumWalls = {len(walls)};\n"
