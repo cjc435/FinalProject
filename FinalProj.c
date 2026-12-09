@@ -91,7 +91,7 @@ typedef signed int fix15 ;
 // Typedefs
 typedef struct {float x; float y;} vector2d_t;
 typedef struct {vector2d_t v1; vector2d_t v2;} wall_t; // bool isPortal;
-typedef struct {float floor; float ceiling; int NumWalls; wall_t wall[6];} sector_t;
+typedef struct {float floor; float ceiling; char color; int NumWalls; wall_t wall[6];} sector_t;
 // typedef struct {float x; float y; float height; uint8_t angle;} player_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
 
@@ -210,14 +210,6 @@ float ConvertVerticalFovToScreen(float y) {
 }
 
 
-// Initialize Functions
-void init_player(player_t *player) {
-  player->x = 0;
-  player->y = 0;
-  player->angle = 0;
-  player->height = 1;
-}
-
 wall_t init_wall(float x0, float y0, float x1, float y1) {
   wall_t wall;
   wall.v1.x = x0;
@@ -227,7 +219,7 @@ wall_t init_wall(float x0, float y0, float x1, float y1) {
   return wall;
 }
 
-#include "sectors.h"
+#include "map.h"
 
 // Rendering Functions
 void TransformWallAroundPlayer(player_t player, wall_t *wall) {
@@ -320,33 +312,52 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
     return 0;
 }
 
-void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1) {
-    // Back-facing
-    if(Screen_x1 <= Screen_x0) return;
+void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1, char color) {
+    // Back-facing, swap them to draw the backsides of walls as well
+    if(Screen_x1 <= Screen_x0) {
+        float temp = Screen_x0;
+        Screen_x0 = Screen_x1;
+        Screen_x1 = temp;
+
+        temp = Screen_yf0;
+        Screen_yf0 = Screen_yf1;
+        Screen_yf1 = temp;
+
+        temp = Screen_yc0;
+        Screen_yc0 = Screen_yc1;
+        Screen_yc1 = temp;
+    }
     // Entirely off one side of the screen
     if (Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
 
-    float stepf = (Screen_yf1 - Screen_yf0) / (Screen_x1 - Screen_x0);
-    float stepc = (Screen_yc1 - Screen_yc0) / (Screen_x1 - Screen_x0);
+    float stepfloor = (Screen_yf1 - Screen_yf0) / (Screen_x1 - Screen_x0);
+    float stepceiling = (Screen_yc1 - Screen_yc0) / (Screen_x1 - Screen_x0);
         
     // Clamp the column range in float space BEFORE casting
-    float fxs = ceilf(Screen_x0);   if (fxs < 0)              fxs = 0;
-    float fxe = floorf(Screen_x1);  if (fxe > VGA_WIDTH - 1)  fxe = VGA_WIDTH - 1;
-    if (fxs > fxe) return;
-    short xs = (short)fxs;
-    short xe = (short)fxe;
+    float ClampedColumnStart = ceilf(Screen_x0);   
+    if (ClampedColumnStart < 0) {ClampedColumnStart = 0;}
+
+    float ClampedColumnEnd = floorf(Screen_x1);  
+    if (ClampedColumnEnd > VGA_WIDTH - 1) {ClampedColumnEnd = VGA_WIDTH - 1;}
+
+    
+    if (ClampedColumnStart > ClampedColumnEnd) return; // Don't draw backfacing walls, maybe change?
+
+    short ScreenColumnStart = (short)ClampedColumnStart;
+    short ScreenColumnEnd = (short)ClampedColumnEnd;
 
     // Start the heights at the first drawn column, measured from the unclamped endpoint
-    float yf = Screen_yf0 + (fxs - Screen_x0) * stepf;
-    float yc = Screen_yc0 + (fxs - Screen_x0) * stepc;
+    float floor = Screen_yf0 + (ClampedColumnStart - Screen_x0) * stepfloor;
+    float ceiling = Screen_yc0 + (ClampedColumnStart - Screen_x0) * stepceiling;
 
-    for (short ScreenColumn = xs; ScreenColumn <= xe; ScreenColumn++) {  
+    for (short ScreenColumn = ScreenColumnStart; ScreenColumn <= ScreenColumnEnd; ScreenColumn++) {  
         // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
-        if (yf > yc) {
-            drawVertLine(ScreenColumn, (short)yc, (short)(yf), WHITE);
+        // Therefore, check if the floor is above the ceiling
+        if (floor > ceiling) {
+            drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), color);
         }
-        yf += stepf;
-        yc += stepc;
+        floor += stepfloor;
+        ceiling += stepceiling;
     }
 
     // DEBUG for wireframe representation
@@ -410,7 +421,7 @@ void Render(sector_t sector) {
     float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
   
     // Draw the wall on the screen
-    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1);
+    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1, sector.color);
   }
 
 }
@@ -520,14 +531,6 @@ static PT_THREAD (protothread_render(struct pt *pt))
     // Render setup
     // Use temporarily: https://coordinategrid.com/
 
-    // sector.floor = 0;
-    // sector.ceiling = 1;
-    // sector.NumWalls = 1;
-    // sector.wall[0] = init_wall(6, 4, 6, -4); // Initialize wall with coordinates;
-    // sector.wall[1] = init_wall(-1, 5, -1, 10); // Initialize wall with coordinates;
-    // sector.wall[2] = init_wall(-1, 10, 1, 10); // Initialize wall with coordinates;
-    // sector.wall[3] = init_wall(1, 10, 1, 5); // Initialize wall with coordinates;
-
     while(1) {
       // Wait for the signal that the buffer's changed
       PT_YIELD_UNTIL(pt, draw_start_signal()) ;
@@ -536,7 +539,9 @@ static PT_THREAD (protothread_render(struct pt *pt))
       // Tell core 1 to draw as well
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
-      Render(sector[0]);
+      for(int i = 0; i<NUM_SECTORS; i++) {
+        Render(sector[i]);
+      }
 
      // NEVER exit while
     } // END WHILE(1)
@@ -783,7 +788,9 @@ static PT_THREAD (protothread_minimap(struct pt *pt))
     while (1) {
         PT_SEM_SDK_WAIT(pt, &draw_semaphore) ;
 
-        MiniMap(sector[0].wall, sector[0].NumWalls);
+        for(int i = 0; i<NUM_SECTORS; i++) {
+          MiniMap(sector[i].wall, sector[i].NumWalls);
+        }
 
         static char AngleStr[32];
         // snprintf(AngleStr, sizeof(int), "%d", (int)bam_to_angle(player.angle));        
