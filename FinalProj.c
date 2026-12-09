@@ -90,11 +90,11 @@ typedef signed int fix15 ;
 
 // Typedefs
 typedef struct {float x; float y;} vector2d_t;
-typedef struct {vector2d_t v1; vector2d_t v2;} wall_t; // bool isPortal;
+typedef struct {vector2d_t v1; vector2d_t v2;} wall_t;
 typedef struct {float floor; float ceiling; char color; int NumWalls; wall_t wall[6];} sector_t;
-// typedef struct {float x; float y; float height; uint8_t angle;} player_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
 
+static float zbuf[VGA_WIDTH];   // stores 1/depth; larger = nearer; 0 = empty
 
 // Global Variables //
 
@@ -121,7 +121,7 @@ semaphore_t draw_semaphore ;
 // Rendering
 player_t player;
 
-
+  bool occlussion_array[VGA_WIDTH] = {0};
 
 // BAM
 uint8_t degree_to_bam[DEG_SIZE];
@@ -200,6 +200,20 @@ float clamp(float in, float min, float max) {
   return out > max ? max : out;
 }
 
+void clear_zbuf(void)
+{
+    for (int i = 0; i < VGA_WIDTH; i++) zbuf[i] = 0.0f;
+}
+
+// Swap function
+static inline void swap(float *a, float *b)
+{
+    float t = *a;
+    *a = *b;
+    *b = t;
+}
+
+
 // 3D -> Screen space functions
 float ConvertHorizontalFovToScreen(float x) {
   return (x + ((VGA_WIDTH-1.0)/2.0));
@@ -248,7 +262,7 @@ void TransformWallAroundPlayer(player_t player, wall_t *wall) {
 
 // Convert 2D coordinates to player's projection view
 bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight, 
-  float *x0, float *x1, float *yf0, float *yf1, float *yc0, float *yc1) {
+  float *x0, float *x1, float *yf0, float *yf1, float *yc0, float *yc1, float *depth0, float *depth1) {
 
     // Clipping:
     // If the depth (x in this case since 0 degrees points RIGHT across the x axis) becomes negative, the projection equation 
@@ -300,6 +314,9 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
     //  x now means left right, y means up down, and z is distance from the camera
     //  0/1 indicates point 0/1 of the wall
     //  c/f means ceiling/floor
+    *depth0 = 1.0f / wall.v1.x;
+    *depth1 = 1.0f / wall.v2.x;
+
     *x0 = wall.v1.y * d / wall.v1.x;
     *x1 = wall.v2.y * d / wall.v2.x;
 
@@ -312,36 +329,25 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
     return 0;
 }
 
-void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1, char color) {
+void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1, float depth0, float depth1, char color) {
     // Back-facing, swap them to draw the backsides of walls as well
     if(Screen_x1 <= Screen_x0) {
-        float temp = Screen_x0;
-        Screen_x0 = Screen_x1;
-        Screen_x1 = temp;
-
-        temp = Screen_yf0;
-        Screen_yf0 = Screen_yf1;
-        Screen_yf1 = temp;
-
-        temp = Screen_yc0;
-        Screen_yc0 = Screen_yc1;
-        Screen_yc1 = temp;
+        swap(&Screen_x0,  &Screen_x1);
+        swap(&Screen_yf0, &Screen_yf1);
+        swap(&Screen_yc0, &Screen_yc1);
     }
+
+    float walldistance = (Screen_x1 - Screen_x0);
     // Entirely off one side of the screen
-    if (Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
+    if (walldistance <= 0.0f || Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
 
-    float stepfloor = (Screen_yf1 - Screen_yf0) / (Screen_x1 - Screen_x0);
-    float stepceiling = (Screen_yc1 - Screen_yc0) / (Screen_x1 - Screen_x0);
+    float stepfloor = (Screen_yf1 - Screen_yf0) / walldistance;
+    float stepceiling = (Screen_yc1 - Screen_yc0) / walldistance;
+    float stepdepth = (depth1 - depth0) / walldistance;
         
-    // Clamp the column range in float space BEFORE casting
-    float ClampedColumnStart = ceilf(Screen_x0);   
-    if (ClampedColumnStart < 0) {ClampedColumnStart = 0;}
-
-    float ClampedColumnEnd = floorf(Screen_x1);  
-    if (ClampedColumnEnd > VGA_WIDTH - 1) {ClampedColumnEnd = VGA_WIDTH - 1;}
-
-    
-    if (ClampedColumnStart > ClampedColumnEnd) return; // Don't draw backfacing walls, maybe change?
+    // Clamp the column range in float space before casting
+    float ClampedColumnStart = fmaxf(ceilf(Screen_x0), 0.0f);
+    float ClampedColumnEnd = fminf(floorf(Screen_x1), VGA_WIDTH - 1);
 
     short ScreenColumnStart = (short)ClampedColumnStart;
     short ScreenColumnEnd = (short)ClampedColumnEnd;
@@ -349,11 +355,15 @@ void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Scr
     // Start the heights at the first drawn column, measured from the unclamped endpoint
     float floor = Screen_yf0 + (ClampedColumnStart - Screen_x0) * stepfloor;
     float ceiling = Screen_yc0 + (ClampedColumnStart - Screen_x0) * stepceiling;
+    float depth = depth0 + (ClampedColumnStart - Screen_x0) * stepdepth;
 
     for (short ScreenColumn = ScreenColumnStart; ScreenColumn <= ScreenColumnEnd; ScreenColumn++) {  
+        // if (depth <= zbuf[ScreenColumn]) continue;        // something nearer already owns this column
+
         // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
         // Therefore, check if the floor is above the ceiling
         if (floor > ceiling) {
+            zbuf[ScreenColumn] = depth;
             drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), color);
         }
         floor += stepfloor;
@@ -408,9 +418,9 @@ void Render(sector_t sector) {
     TransformWallAroundPlayer(player, &CurrentWall);
 
     // Convert 2D coordinates to player's projection view (3D space)
-    float x0; float x1; float yf0; float yf1; float yc0; float yc1;
-    bool skip = ProjectTo3DSpace(CurrentWall, FloorHeight, CeilHeight, &x0, &x1, &yf0, &yf1, &yc0, &yc1);
-    if(skip) return;
+    float x0; float x1; float yf0; float yf1; float yc0; float yc1; float depth0; float depth1;
+    bool skip = ProjectTo3DSpace(CurrentWall, FloorHeight, CeilHeight, &x0, &x1, &yf0, &yf1, &yc0, &yc1, &depth0, &depth1);
+    if(skip) continue; // Skip this wall if it's behind the player or otherwise invalid
 
     // Convert 3D coordinates to screen space coordinates x,y
     float Screen_x0 =  ConvertHorizontalFovToScreen  (x0);
@@ -421,11 +431,10 @@ void Render(sector_t sector) {
     float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
   
     // Draw the wall on the screen
-    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1, sector.color);
+    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1, depth0, depth1, sector.color);
   }
 
 }
-
 
 // Minimap Functions
 int MiniMapClip(float x, float y) {
@@ -536,9 +545,13 @@ static PT_THREAD (protothread_render(struct pt *pt))
       PT_YIELD_UNTIL(pt, draw_start_signal()) ;
       // Clear the buffer
       clearLowFrame(0, BLACK);
+      clear_zbuf();
+
       // Tell core 1 to draw as well
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
+      // Clear the occlussion array
+      memset(occlussion_array, 0, sizeof occlussion_array);
       for(int i = 0; i<NUM_SECTORS; i++) {
         Render(sector[i]);
       }
@@ -566,7 +579,7 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
     static int PotentialKeypress = -1;
 
     static const float TWO_PI       = 2.0f*M_PI;
-    static const float FIVE_DEGREES = 0.0872665f;
+    static const float TEN_DEGREES  = 0.174533f;
 
     while(1) {
 
@@ -673,14 +686,14 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
             // Rotate Left  
             case 1:
               // player.angle -= 5;
-              player.angle += FIVE_DEGREES;
+              player.angle += TEN_DEGREES;
               if (player.angle >= TWO_PI) player.angle -= TWO_PI;
               break;
 
             // Rotate Right
             case 3:
               // player.angle += 5;
-              player.angle -= FIVE_DEGREES;
+              player.angle -= TEN_DEGREES;
               if (player.angle < 0.0f) player.angle += TWO_PI;
               break;
 
@@ -697,86 +710,6 @@ static PT_THREAD (protothread_keypad(struct pt *pt))
     // Indicate thread end
     PT_END(pt) ;
 }
-
-
-// ==================================================
-// === Serial thread 
-// ==================================================
-// This thread runs on core 1. Controls player movements via serial terminal for debug
-static PT_THREAD (protothread_serial(struct pt *pt))
-{
-    PT_BEGIN(pt) ;
-    static char classifier ;
-    float movement = 1;
-
-    while(1) {
-        sprintf(pt_serial_out_buffer, "input a command: (w,a,s,d)\n");
-        serial_write ;
-        // spawn a thread to do the non-blocking serial read
-        serial_read ;
-        // convert input string to number
-        sscanf(pt_serial_in_buffer,"%c", &classifier) ;
-
-        // switch (classifier) {
-            // // Forward
-            // case 'w':
-            // //   player.x += cos_lut[player.angle] * movement;
-            // //   player.y += sin_lut[player.angle] * movement;
-            //   player.x += cosf(player.angle) * movement;
-            //   player.y += sinf(player.angle) * movement;
-            //   break;
-
-            // // Backward
-            // case 'a':
-            // //   player.x -= cos_lut[player.angle] * movement;
-            // //   player.y -= sin_lut[player.angle] * movement;
-            //   player.x -= cosf(player.angle) * movement;
-            //   player.y -= sinf(player.angle) * movement;
-            //   break;
-
-            // // Strafe Left
-            // case 's':
-            // //   player.x -= sin_lut[player.angle] * movement;
-            // //   player.y += cos_lut[player.angle] * movement;
-            //   player.x -= sinf(player.angle) * movement;
-            //   player.y += cosf(player.angle) * movement;
-            //   break;
-
-            // // Strafe Right
-            // case 'd':
-            // //   player.x += sin_lut[player.angle] * movement;
-            // //   player.y -= cos_lut[player.angle] * movement;
-            //   player.x += sinf(player.angle) * movement;
-            //   player.y -= cosf(player.angle) * movement;
-            //   break;
-
-        //     // Fly Up
-        //     case 'z':
-        //       player.height += movement;
-        //       break;
-
-        //     // Fly Down
-        //     case 'x':
-        //       player.height -= movement;
-        //       break;
-
-        //     // Rotate Left  
-        //     case 'q':
-        //       player.angle -= 1;
-        //       break;
-
-        //     // Rotate Right
-        //     case 'e':
-        //       player.angle += 1;
-        //       break;
-
-        //     default:
-        //       break;
-        // }
-    }
-    PT_END(pt) ;
-}
-
 
 // ==================================================
 // === Minimap Thread
@@ -810,8 +743,6 @@ void core1_main(){
   // Add keypad movement thread
   pt_add_thread(protothread_keypad) ;
   // DEBUG PROTOTHREAD
-  pt_add_thread(protothread_serial) ;
-  // Minimap protothread
   pt_add_thread(protothread_minimap);
   // Start the scheduler
   pt_schedule_start ;
