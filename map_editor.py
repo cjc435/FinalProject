@@ -17,11 +17,8 @@ Click first point   Close a sector
 Arrow keys          Move player
 Q / E               Rotate player counterclockwise / clockwise
 Ctrl+Z / Cmd+Z      Undo
-<<<<<<< HEAD
-=======
 Sector dropdown     Select an existing sector or new sector defaults
 Apply properties    Set floor, ceiling and color for the selected sector
->>>>>>> d200e10 (new map editor)
 Ctrl+S / Cmd+S      Export map.h (next to this script; overwrites old file)
 
 C INTEGRATION
@@ -48,6 +45,22 @@ WINDOW_WIDTH = 800
 WINDOW_HEIGHT = 600
 GRID_SIZE = 25
 COLORS = {"BLUE": "blue", "RED": "red", "GREEN": "green", "PINK": "hot pink", "WHITE": "gray", "BLACK": "black", "YELLOW": "gold", "CYAN": "cyan"}
+
+def signed_area(points):
+    total = 0
+    for i, (x0, y0) in enumerate(points):
+        x1, y1 = points[(i + 1) % len(points)]
+        total += x0 * y1 - x1 * y0
+    return total / 2
+
+
+def wind_points(points):
+    area = signed_area(points)
+    if area == 0:                       # degenerate (all points collinear)
+        return list(points)
+    if (area < 0) != 0:
+        return points[::-1]
+    return list(points)
 
 
 # ==========================================
@@ -79,11 +92,7 @@ class MapEditor:
 
         self.root = root
         self.root.title("DOOM Map Editor")
-<<<<<<< HEAD
-        self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT + 50}")
-=======
         self.root.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT + 110}")
->>>>>>> d200e10 (new map editor)
 
         # Sector information
         self.sectors: list[Sector] = []
@@ -102,8 +111,6 @@ class MapEditor:
         tk.Label(root, text="Arrows: move | Q/E: rotate | Ctrl/Cmd+Z: undo | Ctrl/Cmd+S: export",
                  anchor="w").pack(fill="x")
 
-<<<<<<< HEAD
-=======
         self.new_defaults = Sector()
         self.sector_var = tk.StringVar(value="New sector")
         self.floor_var = tk.StringVar(value="0")
@@ -128,7 +135,6 @@ class MapEditor:
         self.status = tk.StringVar(value="Select a sector to edit its properties.")
         ttk.Label(root, textvariable=self.status).pack(fill="x")
 
->>>>>>> d200e10 (new map editor)
         # Create canvas
         self.canvas = tk.Canvas(
             root,
@@ -562,12 +568,9 @@ class MapEditor:
 
     def export_map(self, event=None):
 
-<<<<<<< HEAD
-=======
         if not self.apply_properties():
             return "break"
 
->>>>>>> d200e10 (new map editor)
         filename = Path(__file__).resolve().with_name("map.h")
 
         sectors = []
@@ -577,21 +580,41 @@ class MapEditor:
 
             walls = []
 
+            # Closed sectors are re-wound on export; open chains keep their entered order
+            if sector.closed and len(sector.points) >= 3:
+                pts = wind_points(sector.points)
+            else:
+                pts = sector.points
+
+            walls = []
+
             # Collect connected walls
-            for i in range(len(sector.points) - 1):
-
-                x0, y0 = sector.points[i]
-                x1, y1 = sector.points[i + 1]
-
+            for i in range(len(pts) - 1):
+                x0, y0 = pts[i]
+                x1, y1 = pts[i + 1]
                 walls.append((x0, y0, x1, y1))
 
             # Add closing wall
             if sector.closed:
-
-                x0, y0 = sector.points[-1]
-                x1, y1 = sector.points[0]
-
+                x0, y0 = pts[-1]
+                x1, y1 = pts[0]
                 walls.append((x0, y0, x1, y1))
+
+            # # Collect connected walls
+            # for i in range(len(sector.points) - 1):
+
+            #     x0, y0 = sector.points[i]
+            #     x1, y1 = sector.points[i + 1]
+
+            #     walls.append((x0, y0, x1, y1))
+
+            # # Add closing wall
+            # if sector.closed:
+
+            #     x0, y0 = sector.points[-1]
+            #     x1, y1 = sector.points[0]
+
+            #     walls.append((x0, y0, x1, y1))
 
             # Ignore empty sectors
             if not walls:

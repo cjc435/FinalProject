@@ -91,10 +91,8 @@ typedef signed int fix15 ;
 // Typedefs
 typedef struct {float x; float y;} vector2d_t;
 typedef struct {vector2d_t v1; vector2d_t v2;} wall_t;
-typedef struct {float floor; float ceiling; char color; int NumWalls; wall_t wall[6];} sector_t;
+typedef struct {float floor; float ceiling; char color; int NumWalls; wall_t wall[8];} sector_t;
 typedef struct {float x; float y; float height; float angle;} player_t;
-
-static float zbuf[VGA_WIDTH];   // stores 1/depth; larger = nearer; 0 = empty
 
 // Global Variables //
 
@@ -121,8 +119,6 @@ semaphore_t draw_semaphore ;
 // Rendering
 player_t player;
 
-  bool occlussion_array[VGA_WIDTH] = {0};
-
 // BAM
 uint8_t degree_to_bam[DEG_SIZE];
 
@@ -130,7 +126,7 @@ float sin_lut[BAM_SIZE];
 float cos_lut[BAM_SIZE];
 
 
-// Functions // 
+// Functions //
 
 // Draw function, repurposed from the VGA library for more efficient vertical line drawing //
 // Bit masks for drawPixel routine
@@ -200,11 +196,6 @@ float clamp(float in, float min, float max) {
   return out > max ? max : out;
 }
 
-void clear_zbuf(void)
-{
-    for (int i = 0; i < VGA_WIDTH; i++) zbuf[i] = 0.0f;
-}
-
 // Swap function
 static inline void swap(float *a, float *b)
 {
@@ -235,6 +226,64 @@ wall_t init_wall(float x0, float y0, float x1, float y1) {
 
 #include "map.h"
 
+// AI GENERATED SECTOR SORT CODE //
+
+      #define MAX_SECTORS 32
+
+      // Squared distance from point P to segment AB
+      static float DistSqPointToSegment(float px, float py, vector2d_t a, vector2d_t b)
+      {
+          float abx = b.x - a.x, aby = b.y - a.y;
+          float len2 = abx * abx + aby * aby;
+          float t = 0.0f;
+          if (len2 > 0.0f) {
+              t = ((px - a.x) * abx + (py - a.y) * aby) / len2;
+              t = fminf(fmaxf(t, 0.0f), 1.0f);
+          }
+          float dx = px - (a.x + t * abx);
+          float dy = py - (a.y + t * aby);
+          return dx * dx + dy * dy;
+      }
+
+      // Squared distance from the player to the nearest point on any wall of the sector
+      static float SectorDistSq(const sector_t *s, const player_t *p)
+      {
+          float best = 999999.0f;
+          for (int i = 0; i < s->NumWalls; i++) {
+              float d = DistSqPointToSegment(p->x, p->y, s->wall[i].v1, s->wall[i].v2);
+              if (d < best) best = d;
+          }
+          return best;
+      }
+
+      // Fills order[] with sector indices, farthest first. The sectors array is not modified.
+      // Insertion sort: fast for small counts, and nearly free when the order barely
+      // changes between frames (pass the previous frame's order back in).
+      void SortSectorsFarthestFirst(const sector_t *sectors, int count,
+                                    const player_t *player, int *order)
+      {
+          if (count > MAX_SECTORS) count = MAX_SECTORS;
+
+          float dist2[MAX_SECTORS];
+          for (int i = 0; i < count; i++) {
+              dist2[i] = SectorDistSq(&sectors[i], player);
+              order[i] = i;
+          }
+
+          for (int i = 1; i < count; i++) {
+              int key = order[i];
+              float kd = dist2[key];
+              int j = i - 1;
+              while (j >= 0 && dist2[order[j]] < kd) {   // larger distance goes first
+                  order[j + 1] = order[j];
+                  j--;
+              }
+              order[j + 1] = key;
+          }
+      }
+
+// END AI GENERATED CODE //
+
 // Rendering Functions
 void TransformWallAroundPlayer(player_t player, wall_t *wall) {
   
@@ -262,7 +311,7 @@ void TransformWallAroundPlayer(player_t player, wall_t *wall) {
 
 // Convert 2D coordinates to player's projection view
 bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight, 
-  float *x0, float *x1, float *yf0, float *yf1, float *yc0, float *yc1, float *depth0, float *depth1) {
+  float *x0, float *x1, float *yf0, float *yf1, float *yc0, float *yc1) {
 
     // Clipping:
     // If the depth (x in this case since 0 degrees points RIGHT across the x axis) becomes negative, the projection equation 
@@ -314,8 +363,6 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
     //  x now means left right, y means up down, and z is distance from the camera
     //  0/1 indicates point 0/1 of the wall
     //  c/f means ceiling/floor
-    *depth0 = 1.0f / wall.v1.x;
-    *depth1 = 1.0f / wall.v2.x;
 
     *x0 = wall.v1.y * d / wall.v1.x;
     *x1 = wall.v2.y * d / wall.v2.x;
@@ -329,88 +376,30 @@ bool ProjectTo3DSpace(wall_t wall, float FloorHeight, float CeilHeight,
     return 0;
 }
 
-void RasterizeWall(float Screen_x0, float Screen_x1, float Screen_yf0, float Screen_yf1, float Screen_yc0, float Screen_yc1, float depth0, float depth1, char color) {
-    // Back-facing, swap them to draw the backsides of walls as well
-    if(Screen_x1 <= Screen_x0) {
-        swap(&Screen_x0,  &Screen_x1);
-        swap(&Screen_yf0, &Screen_yf1);
-        swap(&Screen_yc0, &Screen_yc1);
-    }
-
-    float walldistance = (Screen_x1 - Screen_x0);
-    // Entirely off one side of the screen
-    if (walldistance <= 0.0f || Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) return;
-
-    float stepfloor = (Screen_yf1 - Screen_yf0) / walldistance;
-    float stepceiling = (Screen_yc1 - Screen_yc0) / walldistance;
-    float stepdepth = (depth1 - depth0) / walldistance;
-        
-    // Clamp the column range in float space before casting
-    float ClampedColumnStart = fmaxf(ceilf(Screen_x0), 0.0f);
-    float ClampedColumnEnd = fminf(floorf(Screen_x1), VGA_WIDTH - 1);
-
-    short ScreenColumnStart = (short)ClampedColumnStart;
-    short ScreenColumnEnd = (short)ClampedColumnEnd;
-
-    // Start the heights at the first drawn column, measured from the unclamped endpoint
-    float floor = Screen_yf0 + (ClampedColumnStart - Screen_x0) * stepfloor;
-    float ceiling = Screen_yc0 + (ClampedColumnStart - Screen_x0) * stepceiling;
-    float depth = depth0 + (ClampedColumnStart - Screen_x0) * stepdepth;
-
-    for (short ScreenColumn = ScreenColumnStart; ScreenColumn <= ScreenColumnEnd; ScreenColumn++) {  
-        // if (depth <= zbuf[ScreenColumn]) continue;        // something nearer already owns this column
-
-        // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
-        // Therefore, check if the floor is above the ceiling
-        if (floor > ceiling) {
-            zbuf[ScreenColumn] = depth;
-            drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), color);
-        }
-        floor += stepfloor;
-        ceiling += stepceiling;
-    }
-
-    // DEBUG for wireframe representation
-    // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x1, (short)Screen_yf1, WHITE);
-    // drawLine((short)Screen_x0, (short)Screen_yc0, (short)Screen_x1, (short)Screen_yc1, WHITE);
-    // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x0, (short)Screen_yc0, WHITE);
-    // drawLine((short)Screen_x1, (short)Screen_yf1, (short)Screen_x1, (short)Screen_yc1, WHITE);
-
-}
-
 /*
 STEPS:
   Sectors
-    Find current player's sector
-        Keep track, only check for changes
-    Organize sectors from farthest to closest
-        Sectors in the player's current sector go last, so outside, current, inside
-    Loop through the sectors from closest to farthest
-
+    Organize sectors from farthest to closest (painter's algorithim)
   Walls
       From that loop, start rendering the walls
           Apply world translation to center around the player
-          Apply clipping against the view frustum
+          Apply clipping against the negative depths
           Use projection to convert 2D -> 3D
           Convert a 3D projection -> screen space
           Use linear interpolation to draw each column of the wall
-
-  List of fncs
-    FindCurrentSector()
-    SortSectorsByDistance() (closest -> farthest)
-    - loop by sectors -
-      SortWallsByDistance() (closest -> farthest)
-      - loop by walls -
-        TransformWallAroundPlayer() -done
-        ProjectTo3DSpace()          -done
-        ConvertToScreenSpace()      -done
-        DrawWallColumns()           -done
 */
 void Render(sector_t sector) {
 
   float FloorHeight = sector.floor - player.height;
   float CeilHeight =  sector.ceiling - player.height;
 
+  // Floor and ceiling variables
+  bool PlayerAboveCeiling = player.height > sector.ceiling;
+  bool PlayerBelowFloor = player.height < sector.floor;
+  short ArrayTop [VGA_WIDTH], ArrayBottom [VGA_WIDTH];
+  for (int i = 0; i < VGA_WIDTH; i++) { ArrayTop[i] = -1; ArrayBottom[i] = -1; }
+
+  // Main wall rendering loop
   for (int i=0; i<sector.NumWalls; i++) {
     wall_t CurrentWall = sector.wall[i];
 
@@ -418,8 +407,8 @@ void Render(sector_t sector) {
     TransformWallAroundPlayer(player, &CurrentWall);
 
     // Convert 2D coordinates to player's projection view (3D space)
-    float x0; float x1; float yf0; float yf1; float yc0; float yc1; float depth0; float depth1;
-    bool skip = ProjectTo3DSpace(CurrentWall, FloorHeight, CeilHeight, &x0, &x1, &yf0, &yf1, &yc0, &yc1, &depth0, &depth1);
+    float x0; float x1; float yf0; float yf1; float yc0; float yc1;
+    bool skip = ProjectTo3DSpace(CurrentWall, FloorHeight, CeilHeight, &x0, &x1, &yf0, &yf1, &yc0, &yc1);
     if(skip) continue; // Skip this wall if it's behind the player or otherwise invalid
 
     // Convert 3D coordinates to screen space coordinates x,y
@@ -431,7 +420,69 @@ void Render(sector_t sector) {
     float Screen_yc1 = ConvertVerticalFovToScreen    (yc1);
   
     // Draw the wall on the screen
-    RasterizeWall(Screen_x0, Screen_x1, Screen_yf0, Screen_yf1, Screen_yc0, Screen_yc1, depth0, depth1, sector.color);
+    
+    // Back-facing, swap them to draw the backsides of walls as well
+    bool BackFacing = 0;
+    if(Screen_x1 <= Screen_x0) {
+        BackFacing = 1;
+        swap(&Screen_x0,  &Screen_x1);
+        swap(&Screen_yf0, &Screen_yf1);
+        swap(&Screen_yc0, &Screen_yc1);
+    }
+
+    float walldistance = (Screen_x1 - Screen_x0);
+    // Entirely off one side of the screen
+    if (walldistance <= 0.0f || Screen_x1 < 0 || Screen_x0 >= VGA_WIDTH) continue;
+
+    float stepfloor = (Screen_yf1 - Screen_yf0) / walldistance;
+    float stepceiling = (Screen_yc1 - Screen_yc0) / walldistance;
+        
+    // Clamp the column range in float space before casting
+    float ClampedColumnStart = fmaxf(ceilf(Screen_x0), 0.0f);
+    float ClampedColumnEnd = fminf(floorf(Screen_x1), VGA_WIDTH - 1);
+
+    short ScreenColumnStart = (short)ClampedColumnStart;
+    short ScreenColumnEnd = (short)ClampedColumnEnd;
+
+    // Start the heights at the first drawn column, measured from the unclamped endpoint
+    float floor = Screen_yf0 + (ClampedColumnStart - Screen_x0) * stepfloor;
+    float ceiling = Screen_yc0 + (ClampedColumnStart - Screen_x0) * stepceiling;
+
+    for (short ScreenColumn = ScreenColumnStart; ScreenColumn <= ScreenColumnEnd; ScreenColumn++) {  
+        // Remember VGA Y values are flipped, so 0 is the top and HEIGHT is the bottom of the screen
+        // Therefore, check if the floor is above the ceiling
+        if (floor > ceiling) {
+            drawVertLine(ScreenColumn, (short)ceiling, (short)(floor), sector.color);
+        }
+
+        // Store pixel data for drawing ceilings and floors
+        if(PlayerAboveCeiling) {
+          if(BackFacing) ArrayTop[ScreenColumn] = ceiling;
+          if(!BackFacing) ArrayBottom[ScreenColumn] = ceiling;
+        }
+        else if(PlayerBelowFloor) {
+          if(BackFacing) ArrayBottom[ScreenColumn] = floor;
+          if(!BackFacing) ArrayTop[ScreenColumn] = floor;
+        }
+        floor += stepfloor;
+        ceiling += stepceiling;
+    }
+
+    // DEBUG for wireframe representation
+    // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x1, (short)Screen_yf1, WHITE);
+    // drawLine((short)Screen_x0, (short)Screen_yc0, (short)Screen_x1, (short)Screen_yc1, WHITE);
+    // drawLine((short)Screen_x0, (short)Screen_yf0, (short)Screen_x0, (short)Screen_yc0, WHITE);
+    // drawLine((short)Screen_x1, (short)Screen_yf1, (short)Screen_x1, (short)Screen_yc1, WHITE);
+
+  }
+
+  // Draw ceilings and floors
+  if(PlayerAboveCeiling || PlayerBelowFloor) {
+    for(short ScreenColumn = 0; ScreenColumn<VGA_WIDTH; ScreenColumn++) {
+      // Skip invalid columns
+      if((ArrayTop[ScreenColumn] == -1) || (ArrayBottom[ScreenColumn] == -1)) continue;
+      drawVertLine(ScreenColumn, ArrayTop[ScreenColumn], ArrayBottom[ScreenColumn], DARK_GREEN);
+    }
   }
 
 }
@@ -545,15 +596,14 @@ static PT_THREAD (protothread_render(struct pt *pt))
       PT_YIELD_UNTIL(pt, draw_start_signal()) ;
       // Clear the buffer
       clearLowFrame(0, BLACK);
-      clear_zbuf();
 
       // Tell core 1 to draw as well
       PT_SEM_SDK_SIGNAL(pt, &draw_semaphore);
 
-      // Clear the occlussion array
-      memset(occlussion_array, 0, sizeof occlussion_array);
+      int order[NUM_SECTORS];
+      SortSectorsFarthestFirst(sector, NUM_SECTORS, &player, order);
       for(int i = 0; i<NUM_SECTORS; i++) {
-        Render(sector[i]);
+        Render(sector[order[i]]);
       }
 
      // NEVER exit while
